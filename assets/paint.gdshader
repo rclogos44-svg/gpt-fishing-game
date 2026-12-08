@@ -2,11 +2,18 @@ shader_type spatial;
 render_mode cull_disabled,unshaded;
 uniform bool swimming = false;
 uniform bool walking = false;
+uniform float meal_lift=0.;
+uniform float cast_lift=0.;
 varying vec3 world_normal;
 varying vec3 surface_pos;
 uniform float daylight = 1.;
 uniform float dusk = 0.;
 void vertex(){
+	if(VERTEX.y>.84 && VERTEX.y<1.30 && VERTEX.z>.10){
+		float hand=smoothstep(.12,.37,VERTEX.z);
+		VERTEX.y+=hand*(.41*meal_lift+.46*cast_lift);
+		VERTEX.z-=hand*(.14*meal_lift+.30*cast_lift);
+	}
 	if(walking){
 		float leg=1.-smoothstep(.12,.74,VERTEX.y);
 		float step_phase=sin(TIME*9.+(VERTEX.x>0.?0.:3.14159));

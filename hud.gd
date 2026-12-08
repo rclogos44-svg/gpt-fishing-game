@@ -4,6 +4,18 @@ var title_font := preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
 var sans := preload("res://assets/type/LiberationSans-Regular.ttf")
 const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
+signal pack_requested(id: int)
+signal consume_requested(eat: bool)
+var inventory:=false
+var selected:=0
+var at_boat:=false
+var loose:=[0,0,0,0,0,0,0,0]
+var bag_rect:=Rect2()
+var action_rect:=Rect2()
+var rows: Array[Rect2]=[]
+var item_view:=preload("res://item_view.gd").new()
+var portraits: Array[Texture2D]=[]
+const ITEMS=["sprat","wrasse","bass","mackerel","bream","grouper","moonfin","sunscale","bread","water_flask"]
 var counts := [0,0,0,0,0,0,0,0]
 var hold := [0,0,0,0,0,0,0,0]
 var hunger:=90.0
@@ -32,6 +44,12 @@ const GOLD := Color("#efbb6b")
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_PASS
+	add_child(item_view)
+	for item in ITEMS: portraits.append(load("res://assets/portraits/"+item+".png"))
+	for i in 10: rows.append(Rect2())
+
+func _process(dt:float) -> void:
+	item_view.preview((inventory or show_book) and not shop,selected,dt)
 
 func panel(rect: Rect2, color: Color, radius := 12) -> void:
 	var style := StyleBoxFlat.new()
@@ -67,11 +85,14 @@ func _draw() -> void:
 		panel(Rect2(91,y-9,84,6),Color("#47605f"),3)
 		panel(Rect2(91,y-9,84*(hunger if i==0 else thirst)/100.0,6),GOLD if i==0 else Color("#81c6d2"),3)
 		ink(("F  Eat ×%d" % food) if i==0 else ("G  Drink ×%d" % water),Vector2(184,y),14,PAPER)
-	ink("M  Chart       J  Catch journal",Vector2(33,156),13,Color("#b9cbbd"))
+	ink("I  Inventory    J  Journal    M  Chart",Vector2(33,156),13,Color("#b9cbbd"))
 	journal_rect = Rect2(size.x-206,20,186,45)
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
 	ink("Journal   %d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
+	bag_rect=Rect2(size.x-324,20,110,45)
+	panel(bag_rect,navy)
+	ink("Inventory",bag_rect.position+Vector2(21,29),16,PAPER)
 	var w := maxf(350,sans.get_string_size(action,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x+114)
 	w = maxf(w,sans.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+105)
 	var h := 87.0 if tension<0 else 119.0
@@ -93,19 +114,7 @@ func _draw() -> void:
 			var portion:=tension if i==0 else stamina
 			var color:=Color("#ea8966") if i==0 and tension>.73 else GOLD if i==0 else Color("#87c3bf")
 			panel(Rect2(origin+Vector2(155,y-4),Vector2(length*portion,6)),color,3)
-	if show_book and not shop:
-		var r := Rect2(size.x-418,75,398,351)
-		panel(r,Color("#f5e5bf"),10)
-		ink("Catch journal",r.position+Vector2(18,31),24,INK,title_font)
-		ink("Value     Held     Caught",r.position+Vector2(231,56),13,INK)
-		for i in NAMES.size():
-			var p := r.position+Vector2(34,81+i*32)
-			fish_stamp(p,.70,Color(Catalog.COLORS[i]))
-			ink(NAMES[i],p+Vector2(24,1),16,INK)
-			ink(Catalog.GRADES[Catalog.RANK[i]],p+Vector2(24,14),11,Color("#526560"))
-			ink(str(Catalog.PRICE[i]),p+Vector2(204,6),15,INK)
-			ink(str(hold[i]),p+Vector2(254,6),15,INK)
-			ink(str(counts[i]),p+Vector2(315,6),15,INK)
+	if (show_book or inventory) and not shop: draw_items()
 	if shop:
 		var r:=Rect2((size.x-362)/2,92,362,232)
 		panel(r,Color("#f5e5bf"),12)
@@ -115,7 +124,7 @@ func _draw() -> void:
 			var y:=102+i*42
 			panel(Rect2(r.position+Vector2(22,y-20),Vector2(26,26)),INK,5)
 			ink(str(i+1),r.position+Vector2(31,y),15,PAPER)
-			ink(["Sell fish in hold","Buy bread","Buy drinking water"][i],r.position+Vector2(62,y),16,INK)
+			ink(["Sell cooler fish","Buy bread","Buy drinking water"][i],r.position+Vector2(62,y),16,INK)
 			ink(["+%d coins" % cargo_value,"4 coins","3 coins"][i],r.position+Vector2(264,y),15,INK)
 		ink("E  Leave market",r.position+Vector2(22,218),14,INK)
 	elif chart:
@@ -132,15 +141,85 @@ func _draw() -> void:
 		draw_circle(center+player_pos*1.85,5,Color("#ad5439"))
 		ink("●  You      •  Landing pier",base+Vector2(17,239),14,INK)
 
-func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_M and not shop:
-		chart=not chart
+func draw_items() -> void:
+	var origin:=Vector2((size.x-690)*.5,(size.y-444)*.5)
+	panel(Rect2(origin,Vector2(690,444)),Color("#f6e8c9"),15)
+	ink("Boat inventory" if inventory else "Catch journal",origin+Vector2(24,40),29,INK,title_font)
+	ink("I / J to switch    ·    Esc to close",origin+Vector2(459,36),14,INK)
+	var line:=Color("#cdbfa1")
+	draw_line(origin+Vector2(22,52),origin+Vector2(666,52),line,1)
+	ink("Species",origin+Vector2(30,78),15,INK)
+	ink("Deck     Cooler" if inventory else "Caught",origin+Vector2(245,78),14,INK)
+	for i in 8:
+		var r:=Rect2(origin+Vector2(20,86+i*32),Vector2(338,31))
+		rows[i]=r
+		if selected==i: panel(r,Color("#d7dec4"),5)
+		draw_texture_rect(portraits[i],Rect2(r.position+Vector2(4,1),Vector2(54,28)),false)
+		ink(NAMES[i],r.position+Vector2(63,21),16,INK)
+		if inventory:
+			ink(str(loose[i]),r.position+Vector2(237,21),15,INK)
+			ink(str(hold[i]),r.position+Vector2(296,21),15,INK)
+		else: ink(str(counts[i]),r.position+Vector2(247,21),15,INK)
+	draw_line(origin+Vector2(371,65),origin+Vector2(371,411),line,1)
+	var right:=origin+Vector2(387,90)
+	panel(Rect2(right,Vector2(280,160)),Color("#d8dfcc"),9)
+	draw_texture_rect(item_view.get_texture(),Rect2(right,Vector2(280,160)),false)
+	var name_text:String=NAMES[selected] if selected<8 else ["Bread","Spring water"][selected-8]
+	ink(name_text,right+Vector2(4,193),25,INK,title_font)
+	var desc:String=("%s   ·   %d coins" % [Catalog.GRADES[Catalog.RANK[selected]],Catalog.PRICE[selected]]) if selected<8 else ["Restores 45 hunger","Restores 50 thirst"][selected-8]
+	ink(desc,right+Vector2(4,218),16,INK)
+	action_rect=Rect2()
+	if inventory:
+		var enabled:bool=(at_boat and loose[selected]>0) if selected<8 else (food>0 if selected==8 else water>0)
+		var button_text:String=("Pack one in cooler" if at_boat else "Pack aboard your skiff") if selected<8 else ("Eat bread" if selected==8 else "Drink water")
+		var rect:=Rect2(right+Vector2(0,238),Vector2(278,38))
+		if enabled: action_rect=rect
+		panel(rect,INK if enabled else Color("#b9bba5"),7)
+		ink(button_text,rect.position+Vector2(16,25),16,PAPER if enabled else INK)
+		for i in 2:
+			var r:=Rect2(origin+Vector2(20+i*169,365),Vector2(160,53))
+			rows[8+i]=r
+			panel(r,Color("#d7dec4") if selected==8+i else Color("#ebdaba"),7)
+			draw_texture_rect(portraits[8+i],Rect2(r.position+Vector2(4,8),Vector2(64,36)),false)
+			ink(("Bread ×%d" % food) if i==0 else ("Water ×%d" % water),r.position+Vector2(70,32),15,INK)
+	else:
+		ink("%d caught in this bay" % counts[selected],right+Vector2(4,250),16,INK)
+		ink("Select a species to inspect its model.",origin+Vector2(26,397),15,INK)
+
+func open_panel(bag:bool) -> void:
+	if bag:
+		inventory=not inventory
 		show_book=false
+	else:
+		show_book=not show_book
+		inventory=false
+		selected=mini(7,selected)
+	chart=false
+	queue_redraw()
+
+func _input(event: InputEvent) -> void:
+	if shop: return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_M:
+				chart=not chart
+				inventory=false
+				show_book=false
+			KEY_I: open_panel(true)
+			KEY_J: open_panel(false)
+			KEY_ESCAPE:
+				inventory=false
+				chart=false
+				show_book=false
 		queue_redraw()
-	var toggle: bool = event is InputEventKey and event.keycode==KEY_J and event.pressed and not event.echo
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
-		toggle = journal_rect.has_point(get_local_mouse_position())
-	if toggle and not shop:
-		chart=false
-		show_book = not show_book
-		queue_redraw()
+		var p:=get_local_mouse_position()
+		if journal_rect.has_point(p): open_panel(false)
+		elif bag_rect.has_point(p): open_panel(true)
+		elif show_book or inventory:
+			for i in (10 if inventory else 8):
+				if rows[i].has_point(p): selected=i
+			if action_rect.has_point(p) and inventory:
+				if selected<8: pack_requested.emit(selected)
+				else: consume_requested.emit(selected==8)
+			queue_redraw()

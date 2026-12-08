@@ -9,7 +9,48 @@ const NAMES := ["Bellwater Wharf","Lantern Point","Pine Key"]
 const HOME := Vector3(-27.25,2.945,-17.55)
 const MARKET := Vector3(-35.1,2.945,-16.55)
 const LIMITS := Rect2(-59,-48,123,108)
-const BUILDINGS := [Rect2(-15.22,-9.81,2.44,2.0),Rect2(-11.95,-9.3,2.10,1.79),Rect2(-9.2,-9.76,1.8,1.51),Rect2(9,-13.7,2,2),Rect2(7.7,-13.53,1.5,1.3),Rect2(-15.03,-7.47,2.02,.46)]
+const SURFACE = preload("res://assets/coast_walk.json")
+const BODY_RADIUS := .29
+static var cells := {}
+
+static func index_surface() -> void:
+	for face in SURFACE.data.faces:
+		var tri:=PackedVector3Array()
+		for v in face: tri.append(Vector3(v[0],v[1],v[2]))
+		var lo:=tri[0].min(tri[1]).min(tri[2])
+		var hi:=tri[0].max(tri[1]).max(tri[2])
+		for x in range(floori(lo.x),floori(hi.x)+1):
+			for z in range(floori(lo.z),floori(hi.z)+1):
+				var key:=Vector2i(x,z)
+				if not cells.has(key): cells[key]=[]
+				cells[key].append(tri)
+
+static func terrain(q: Vector2) -> float:
+	if cells.is_empty(): index_surface()
+	var height:=-100.0
+	for tri in cells.get(Vector2i(floori(q.x),floori(q.y)),[]):
+		var a:=Vector2(tri[0].x,tri[0].z)
+		var u:=Vector2(tri[1].x,tri[1].z)-a
+		var v:=Vector2(tri[2].x,tri[2].z)-a
+		var area:=u.cross(v)
+		if absf(area)<.000001: continue
+		var t:=(q-a).cross(v)/area
+		var w:=u.cross(q-a)/area
+		if minf(t,w)>=-.0001 and t+w<=1.0001:
+			height=maxf(height,tri[0].y+t*(tri[1].y-tri[0].y)+w*(tri[2].y-tri[0].y))
+	return height*SCALE.y
+
+static func blocked(q: Vector2, feet_height := 0.0) -> bool:
+	var r:=BODY_RADIUS/SCALE.x
+	for ob in SURFACE.data.obstacles:
+		if ob[5]*SCALE.y<feet_height+.06: continue
+		var delta:=(q-Vector2(ob[0],ob[1])).abs()
+		if ob[4]:
+			if delta.length()<ob[2]+r: return true
+		else:
+			var edge:=(delta-Vector2(ob[2],ob[3])).max(Vector2.ZERO)
+			if edge.length_squared()<r*r: return true
+	return false
 
 static func coordinates(p: Vector3) -> Vector2:
 	return Vector2(p.x,p.z)/SCALE.x
@@ -22,26 +63,28 @@ static func berth(i: int) -> Vector3:
 
 static func water(p: Vector3, clearance := 0.0) -> bool:
 	var q := coordinates(p)
+	if not LIMITS.has_point(Vector2(p.x,p.z)): return false
+	if terrain(q)>=.025: return false
 	for i in CENTERS.size():
-		if ((q-Vector2(CENTERS[i]))/(Vector2(RADII[i])*1.07+Vector2.ONE*clearance/SCALE.x)).length()<1:
-			return false
-		var dx := absf(q.x-CENTERS[i].x)
-		if dx<.70+clearance/SCALE.x and q.y>CENTERS[i].y and q.y<ENDS[i]+clearance/SCALE.z:
-			return false
-	return LIMITS.has_point(Vector2(p.x,p.z))
+		var center:Vector2=CENTERS[i]
+		var pier:=Rect2(center.x-.64,center.y+RADII[i].y*.47,1.28,ENDS[i]-(center.y+RADII[i].y*.47)+.10)
+		if pier.grow(clearance/SCALE.x).has_point(q): return false
+	if clearance>0:
+		for j in 8:
+			if terrain(q+Vector2.from_angle(TAU*j/8)*clearance/SCALE.x)>=.025: return false
+	return true
 
 static func ground(p: Vector3, i: int) -> float:
 	var q := coordinates(p)
 	var center: Vector2 = CENTERS[i]
 	var radii: Vector2 = RADII[i]
-	if absf(q.x-center.x)<.62 and q.y>=center.y+radii.y*.45 and q.y<=ENDS[i]+.06:
+	var beach:=terrain(q)
+	if absf(q.x-center.x)<.64 and q.y>=center.y+radii.y*.45 and q.y<=ENDS[i]+.06:
 		var grade := clampf((center.y+radii.y*1.30-q.y)/(radii.y*.43),0,1)
 		var crown:=clampf((q.y-center.y-radii.y*.48)/(radii.y*.34),0,1)
-		return lerpf(.64,HEIGHTS[i]+.12*crown,grade)*SCALE.y
-	if ((q-center)/radii).length()>.70: return -1
-	for building in BUILDINGS:
-		if building.has_point(q): return -1
-	return HEIGHTS[i]*SCALE.y
+		beach=maxf(beach,lerpf(.64,HEIGHTS[i]+.12*crown,grade)*SCALE.y)
+	if blocked(q,beach): return -1
+	return beach if beach>=.055 else -1
 
 static func nearest_dock(p: Vector3) -> int:
 	var nearest := 0

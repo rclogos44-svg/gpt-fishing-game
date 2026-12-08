@@ -87,8 +87,6 @@ def skiff():
     m.box((-2.1,.24,0),(.24,.64,.24),'263d44')
     m.egg((-2.14,.63,0),(.27,.23,.29),'334d52')
     m.box((-2.22,.67,.23),(.22,.06,.05),'f0aa58')
-    m.box((-.91,.37,-.45),(.45,.28,.34),'409490')
-    m.box((-.91,.52,-.45),(.48,.055,.36),'f2daa6')
     for j in range(3):
         for i in range(18):
             a,b=2*pi*i/18,2*pi*(i+1)/18
@@ -186,7 +184,15 @@ if __name__=='__main__':
 
 def shoreline():
     m=Model()
+    ground_faces=[]; blockers=[]
+    def ground_from(start):
+        for i in range(start,len(m.pos),3):
+            if m.norm[i][1]>.055:
+                ground_faces.append([[round(v,4) for v in p] for p in m.pos[i:i+3]])
+    def solid(x,z,rx,rz,round_shape=False,top=100):
+        blockers.append([x,z,rx,rz,int(round_shape),top])
     def pine(x,y,z,h):
+        if z>-30: solid(x,z,h*.065,h*.065,True)
         m.limb((x,y,z),(x+.04,y+h*.85,z),.065*h,.022*h,'70583f',6)
         palette=rng.choice([('315d56','447b64','629878'),('365953','52816a','72a278'),('386d67','559078','78a981')])
         for j in range(3):
@@ -201,10 +207,12 @@ def shoreline():
         rings=[]
         for y,s,f in [(-.6,1.12,0),(.12,1.06,.25),(.33,.98,.5),(high*.69,.90,1),(high,.79,1),(high+.08,.69,.25)]:
             rings.append([(x+rx*s*r*cos(a),y+d*f,z+rz*s*r*sin(a)) for a,r,d in zip(angles,rad,relief)])
+        start=len(m.pos)
         m.loft(rings,['c0a67d','e5c996','8b7771','ac9586','91a35e'],.075)
         for i in range(18):
             a=rng.random()*2*pi
             m.egg((x+rx*cos(a),.15,z+rz*sin(a)),(rng.uniform(.18,.73),rng.uniform(.16,.45),rng.uniform(.20,.61)),rng.choice(['9f9287','c8b69e','9b8d83']),7)
+        ground_from(start)
         for i in range(55):
             a=rng.random()*2*pi; r=.68*rng.random()**.5; xx=x+r*rx*cos(a); zz=z+r*rz*sin(a)
             for j in range(3):
@@ -217,6 +225,7 @@ def shoreline():
         h=w*.63
         d=w*.85
         front=z+d*.5
+        solid(x,z,w*.512,d*.516)
         is_market=abs(x+14)<.01 and abs(z+8.8)<.01
         planks=['90664a','ab7e57','9b7150','af855f','856249','a57c58']
         sheets=['61877f','77978b','73948d','587f79','839b88'] if roof!='566e7b' else ['778b89','657f80','829592','738d8e']
@@ -281,6 +290,17 @@ def shoreline():
             m.box((door+(i-1.5)*w*.064,y+h*.346,front+.09),(w*.061,h*.66,.026),'719384' if i%2 else '608273')
         m.limb((door-w*.11,y+.09,front+.113),(door+w*.11,y+h*.61,front+.113),.022,.022,'586f60',5)
         m.egg((door+w*.093,y+h*.30,front+.13),(.018,.023,.018),'d4b676',6)
+        if abs(x+10.9)<.01:
+            for side in [-1,1]:
+                for row in range(4):
+                    for j in range(8):
+                        a=z-d*.64+j*d*.16
+                        b=a+d*.154
+                        t0=row*.25; t1=min(1.04,t0+.29+.024*sin(j*4+row))
+                        def shake(t,zz):
+                            return (x+side*w*.62*t,y+h+w*.39-(w*.39+.035)*t+.047-row*.006,zz)
+                        m.polygon([shake(t0,a),shake(t0,b),shake(t1,b-.012),shake(t1,a)],['8c7862','a18b6e','877460','a08d73','938574'][(j*3+row)%5],(side,1,0))
+            m.limb((x-w*.51,y+.05,front+.10),(x-w*.34,y+h*.89,front+.10),.034,.041,'63503f',5)
         for side in ([-1] if is_market else [-1,1]):
             xx=x+w*.31*side
             m.box((xx,y+h*.58,front+.050),(w*.23,h*.36,.076),'624e3e')
@@ -302,17 +322,19 @@ def shoreline():
         for j in range(6):
             m.box((x,y+.034,front+.07+j*.10),(w*1.04,.067,.094),planks[(j+3)%6])
         bx=x+w*.43; bz=front+.35
+        solid(bx,bz,.177,.177,True)
         m.stack(bx,y+.08,bz,[(0,.157,.157),(.09,.18,.18),(.26,.18,.18),(.34,.153,.153)],['986a48','af8054','936d4d'],10)
         for dy in [.08,.26]:
             m.stack(bx,y+.08+dy,bz,[(0,.183,.183),(.028,.182,.182)],['53615b'],10)
         for j in range(2):
             xx=x-w*.43+j*.16
+            solid(xx,front+.31,.15,.134)
             m.box((xx,y+.15+j*.11,front+.31),(.29,.17,.25),'8a6448')
             for row in [-1,1]:
                 m.box((xx,y+.15+j*.11+row*.055,front+.445),(.30,.047,.021),'bc956c')
     isle(-12,-9,7.8,4.9,1.45)
     isle(10,-13,5.45,4.8,2.75)
-    for x,z,w,wall,roof in [(-14,-8.8,2.3,'f2d7ac','ad5544'),(-10.9,-8.4,2,'c1d2bc','566e7b'),(-8.3,-9.0,1.65,'ecd4ab','b46349')]:
+    for x,z,w,wall,roof in [(-14,-8.8,2.3,'f2d7ac','ad5544'),(-10.9,-8.4,2,'c1d2bc','566e7b')]:
         cottage(x,1.55,z,w,wall,roof)
     for x,z,h in [(-16,-10.2,4),(-14,-11,4.7),(-10.4,-11.6,3.8),(-8,-10.9,3.1),(8,-13.7,3.1),(11.8,-14.3,4.8),(12.4,-12.4,3),(7.7,-12,2.1)]:
         pine(x,1.50 if x<0 else 2.85,z,h)
@@ -327,21 +349,24 @@ def shoreline():
     m.box((x,y+.58,z+.85),(.48,1.15,.08),'537272')
     for j in [1.5,3.35]:
         m.box((x,y+j,z+.74-(j-1.5)*.08),(.26,.38,.07),'45636c')
-    cottage(8.45,y,-12.9,1.4,'f2d9ad','9c5748')
+    solid(x,z,1.05,1.05,True)
     for j in range(4):
         for side in [-1,1]:
             zz=-6.45+j*2.08
+            solid(-12+side*.64,zz,.11,.11,True,.91)
             m.limb((-12+side*.64,-.38,zz),(-12+side*.64,.91,zz),.12,.10,'775f4d')
             if j<3 and side<0:
                 m.limb((-12.65,.86,zz),(-12.65,.66,zz+1.05),.027,.027,'ddc7a2')
                 m.limb((-12.65,.66,zz+1.05),(-12.65,.86,zz+2.08),.027,.027,'ddc7a2')
     # Weathered cliff outcrops, low ridgeline groves and a harbor clothesline.
     for x,z,rx,rz,y in [(-12,-9,7.8,4.9,1.45),(10,-13,5.45,4.8,2.75)]:
+        start=len(m.pos)
         for j in range(17):
             a=.08+j*.18
             r=rng.uniform(.88,.97)
             rx1=rng.uniform(.46,1.12)
             m.egg((x+cos(a)*rx*r,.42+rng.uniform(-.08,.20),z+sin(a)*rz*r),(rx1,rng.uniform(.29,.73),rx1*.72),rng.choice(['b89982','97887f','d4b596','bca58a']),7)
+        ground_from(start)
         for j in range(18):
             a=rng.uniform(pi+.15,2*pi-.15); r=rng.uniform(.35,.69)
             pine(x+r*rx*cos(a),y+.04,z+r*rz*sin(a),rng.uniform(1.35,3.45))
@@ -350,6 +375,7 @@ def shoreline():
             xx=x+r*rx*cos(a); zz=z+r*rz*sin(a)
             m.egg((xx,y+.25,zz),(.19,.18,.15),rng.choice(['b6b477','e3ae79','cc925f','c2bf85']),6)
     for x in [-12.68,-11.32]:
+        solid(x,-2.4,.061,.061,True)
         m.limb((x,.63,-2.4),(x,2.02,-2.4),.061,.045,'826749')
     for j in range(6):
         x=-12.67+j*.23; y=1.99-.15*sin(pi*j/6)
@@ -358,6 +384,7 @@ def shoreline():
     # Round deciduous crowns break up the conifer skyline. Sparse warm leaves
     # lead the eye from the cottages across to the ochre lighthouse windows.
     for x,y,z,h,canopy in [(-16,1.53,-8,2.8,'be945a'),(-10.6,1.53,-10.5,3.0,'c19250'),(-7.8,1.50,-9.7,2.15,'8ca966'),(8.1,2.82,-14.3,3.6,'a3a55e'),(11.8,2.82,-13.1,2.3,'d39b52')]:
+        solid(x,z,.12,.12,True)
         m.limb((x,y,z),(x+.1,y+h*.80,z),.12,.07,'805c45')
         for j in range(6):
             a=j*2.4
@@ -365,8 +392,6 @@ def shoreline():
             m.limb((x,y+h*.48,z),(xx,y+h*.83,zz),.065,.035,'805c45')
             m.egg((xx,y+h*(.8+.08*sin(j)),zz),(.70,.8,.62),canopy,8)
         m.egg((x,y+h+.25,z),(.8,.85,.72),canopy,9)
-    for j in range(6):
-        cottage(-18+j*3.4,.35,-32.8+.72*sin(j),1.4+.3*sin(j),['e9cfaa','ced5ba'][j%2],['a65f4c','657d84'][j%2])
     isle(17,6,4.9,4.1,1.15)
     for xx,zz,hh in [(15.6,4.8,3.5),(17.3,4.6,4.2),(18.5,5,2.9),(19,6.6,2.2),(14.9,6,2.1)]:
         pine(xx,1.25,zz,hh)
@@ -381,8 +406,9 @@ def shoreline():
             crown=max(0,min(1,(z0-zz-rz*.48)/(rz*.34)))
             y=.64+(deck+.12*crown-.64)*f
             m.box((xx,y-.038,z0),(1.28,.075,(end-start)/num+.008),['bc9168','caa179','b78e69'][j%3])
-            if j%7==0:
+            if j>0 and j%7==0:
                 for side in [-1,1]:
+                    solid(xx+side*.6,z0,.06,.06,True,y+.21)
                     m.limb((xx+side*.6,-.15,z0),(xx+side*.6,y+.21,z0),.063,.052,'7b604b')
     for dest in [(-14.1,-6.68),(-10.90,-7.05)]:
         for j in range(1,7):
@@ -403,12 +429,15 @@ def shoreline():
     for xx in [-14.98,-13.12]:
         m.egg((xx,3.11,-6.994),(.028,.03,.014),'e6cd93',7)
     for xx in [-15,-13.2]:
+        solid(xx,-7.13,.045,.045,True)
         m.limb((xx,1.52,-7.13),(xx,2.65,-7.13),.035,.035,'89674c')
+    solid(-14.05,-7.15,.97,.245)
     m.box((-14.05,1.79,-7.15),(1.80,.43,.38),'956848')
     m.box((-14.05,2.02,-7.15),(1.92,.07,.47),'dbb282')
-    for j in range(7):
-        xx=-14.76+j*.22
-        m.egg((xx,2.11,-7.11),(.085,.067,.14),'e3b467' if j<4 else '70a598')
+    # A weathered crate replaces the loose faceted wares on the counter.
+    m.box((-14.61,2.11,-7.14),(.44,.12,.29),'926f4c')
+    for j in [-1,1]:
+        m.box((-14.61,2.19,-7.14+j*.15),(.46,.08,.032),'bf9a69')
     # Layered headlands close the bay across the horizon.
     for row,(zz,hh,palette) in enumerate([(-86,11,['acc0c4','b5c7c8']),(-63,8,['9bb09c','adbd9e']),(-42,5,['83946d','79946e'])]):
         pts=[]
@@ -422,6 +451,7 @@ def shoreline():
     for i in range(64):
         pine(rng.uniform(-56,55),-.12,rng.uniform(-39,-33),rng.uniform(1.2,3.5))
     m.save('bellwater_headlands')
+    (OUT/'coast_walk.json').write_text(json.dumps({'faces':ground_faces,'obstacles':blockers},separators=(',',':')))
 
 if __name__=='__main__': shoreline()
 
@@ -476,8 +506,62 @@ def cabin_room():
     m.box((-.87,1.66,-1.77),(.04,.70,.025),'d0aa76')
     m.box((-.87,1.66,-1.76),(.78,.045,.025),'d0aa76')
     m.box((1.41,1.88,-1.72),(1.47,.075,.37),'7b583b')
-    for j in range(4):
-        m.box((1+j*.12,2.04,-1.68),(.095,.25+.04*(j%2),.20),['507a75','a8674d','c3a067','637884'][j])
+    # A lidded tin, a cork float and a handwoven creel on the shelf.
+    m.stack(1.72,1.93,-1.7,[(0,.085,.085),(.17,.085,.085),(.19,.091,.091)],['659387','99885e'],9)
+    m.egg((1.42,2.015,-1.7),(.062,.085,.06),'bc684e',9)
+    m.stack(1.0,1.92,-1.7,[(0,.12,.095),(.16,.16,.12),(.19,.14,.11)],['ae885d','d1ab77'],10)
+    for j in range(3):
+        m.stack(1.0,1.94+j*.046,-1.7,[(0,.144+j*.005,.111+j*.004),(.014,.146+j*.005,.111+j*.004)],['93724d'],10)
     m.save('fishers_room')
 
 if __name__=='__main__': cabin_room()
+
+def provisions():
+    m=Model()
+    m.egg((0,.115,0),(.26,.13,.115),'cc9255',14)
+    for i in range(4):
+        x=-.135+i*.085
+        m.limb((x-.028,.218,-.033),(x+.027,.222,.044),.013,.012,'f6d29a',6)
+    m.save('bread')
+    m=Model()
+    m.stack(0,0,0,[(0,.081,.081),(.025,.102,.102),(.24,.102,.102),(.30,.064,.064),(.36,.05,.05)],['467c80','65aaa8','7db7ac','6ca49a'],12)
+    m.stack(0,.36,0,[(0,.058,.058),(.061,.056,.056)],['bb9268'],12)
+    m.stack(0,.085,0,[(0,.104,.104),(.092,.104,.104)],['eadbb6'],12)
+    m.save('water_flask')
+    m=Model()
+    m.box((0,.18,0),(.70,.35,.45),'43807b')
+    m.box((0,.375,0),(.74,.066,.48),'f0dec0')
+    for x in [-.22,.22]: m.box((x,.31,.241),(.058,.105,.035),'c4a775')
+    m.save('cooler')
+
+def cat(asleep):
+    m=Model()
+    fur='c78048'; stripes='915b39'; cream='efcf9e'
+    m.egg((0,.21,0),(.235,.185,.34),fur,12)
+    for side in [-1,1]:
+        for j in [-1,1]:
+            m.egg((side*.13,.085,j*.18),(.078,.073,.113),cream)
+    cx=.075 if asleep else 0; cy=.26 if asleep else .48; cz=.15 if asleep else .21
+    m.egg((cx,cy,cz),(.183,.156,.169),fur,12)
+    for side in [-1,1]:
+        xx=cx+side*.109
+        m.stack(xx,cy+.108,cz,[(0,.092,.067),(.16,.009,.006)],[stripes],3)
+        m.polygon([(xx-.048,cy+.126,cz+.052),(xx+.048,cy+.126,cz+.052),(xx,cy+.232,cz+.015)],'d79e80',(0,0,1))
+        m.egg((cx+side*.069,cy+.012,cz+.143),(.027,.006 if asleep else .026,.013),'354237')
+        m.egg((cx+side*.042,cy-.046,cz+.152),(.054,.042,.027),cream)
+        for j in [-1,1]:
+            m.limb((cx+side*.064,cy-.043,cz+.172),(cx+side*.206,cy-.043+j*.022,cz+.191),.004,.002,cream,4)
+    m.egg((cx,cy-.028,cz+.182),(.026,.016,.014),'8c5446')
+    for j in range(4):
+        zz=-.24+j*.095
+        m.limb((-.145,.339,zz),(0,.40,zz+.022),.021,.022,stripes,6)
+        m.limb((0,.40,zz+.022),(.15,.334,zz+.009),.022,.013,stripes,6)
+    pts=[(0,.20,-.23),(.11,.21,-.36),(.25,.20,-.33),(.29,.17,-.13),(.28,.15,.08),(.21,.15,.19)] if asleep else [(0,.20,-.23),(-.05,.28,-.39),(-.12,.44,-.47),(-.13,.59,-.47),(-.08,.64,-.44)]
+    for j,(a,b) in enumerate(zip(pts,pts[1:])):
+        m.limb(a,b,.062-j*.005,.058-j*.005,fur if j%2==0 else stripes,9)
+    m.save('cat_curled' if asleep else 'cat_tabby')
+
+if __name__=='__main__':
+    provisions()
+    cat(False)
+    cat(True)
