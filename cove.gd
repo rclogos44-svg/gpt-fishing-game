@@ -21,7 +21,6 @@ var look_pending := false
 var look_distance := 0.0
 var camera_distance := 1.0
 var tide := ShaderMaterial.new()
-var seabed := ShaderMaterial.new()
 var hud := HUD.new()
 var float_body := Node3D.new()
 var rod: MeshInstance3D
@@ -92,7 +91,7 @@ const SPLASH = preload("res://assets/audio/splash.wav")
 const NIBBLE = preload("res://assets/audio/bite.wav")
 const CLICK = preload("res://assets/audio/reel.wav")
 const CHIME = preload("res://assets/audio/land.wav")
-# Outdoors the camera sees far enough to keep the sea floor under the water until the horizon haze covers it.
+# Outdoors the camera sees the far headlands, and far enough to keep the sea floor under the water until it settles.
 const OUTDOOR_FAR := 800.0
 const INDOOR_FAR := 185.0
 
@@ -107,6 +106,23 @@ func paint(color: String) -> StandardMaterial3D:
 		mat.albedo_color = Color(color)
 		mat_cache[color] = mat
 	return mat_cache[color]
+
+func sea_ring(inner: float, outer: float) -> ArrayMesh:
+	var corners := PackedVector3Array()
+	for half in [inner,outer]:
+		for c in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+			corners.append(Vector3(c.x,0,c.y)*half)
+	var faces := PackedInt32Array()
+	for i in 4:
+		var j := (i+1)%4
+		faces.append_array([i,j,j+4,i,j+4,i+4])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = corners
+	arrays[Mesh.ARRAY_INDEX] = faces
+	var ring := ArrayMesh.new()
+	ring.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return ring
 
 func mesh_node(parent: Node3D, mesh: Mesh, mat: Material) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -171,11 +187,11 @@ func _ready() -> void:
 	mirrored.scale = Harbor.SCALE*Vector3(1,-1,1)
 	for child in mirrored.find_children("*","MeshInstance3D",true,false):
 		child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# The water lets this floor show through; it must reach past every far sight line or the sea seams where it ends.
+	# The water lets this floor show through; it must reach past every sight line until the far water settles, or the sea seams where it ends.
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(2000,2000)
-	seabed.shader = preload("res://assets/seabed.gdshader")
-	mesh_node(self,floor_mesh,seabed).position.y = -18
+	mesh_node(self,floor_mesh,paint("347780")).position.y = -18
+	paint("347780").shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var ocean := PlaneMesh.new()
 	ocean.size = Vector2(320,320)
 	ocean.subdivide_width = 120
@@ -183,6 +199,8 @@ func _ready() -> void:
 	tide.shader = preload("res://assets/tide.gdshader")
 	var surface := mesh_node(self,ocean,tide)
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Calm open water from under the detailed sea out to the horizon, so the far headlands stand in the sea.
+	mesh_node(self,sea_ring(150,1000),tide).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var sun := sunlight
 	add_child(sun)
 	sun.rotation_degrees = Vector3(-46,-39,0)
@@ -349,7 +367,7 @@ func update_world(dt: float) -> void:
 	ui_tick=.20
 	var daylight := smoothstep(-.28,.27,sin((day_minutes-360)*TAU/1440))
 	var dusk := (1.0-absf(2.0*daylight-1.0))
-	for mat in [sky_mat,tide,seabed,gait,seated_paint,mat_cache["boat_paint"],mat_cache["fish_paint"]]:
+	for mat in [sky_mat,tide,gait,seated_paint,mat_cache["boat_paint"],mat_cache["fish_paint"]]:
 		mat.set_shader_parameter("daylight",daylight)
 		mat.set_shader_parameter("dusk",dusk)
 	for lamp in lamps: lamp.visible=daylight<.48

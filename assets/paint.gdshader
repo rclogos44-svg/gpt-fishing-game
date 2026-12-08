@@ -7,8 +7,8 @@ uniform float sip=0.;
 uniform float cast_lift=0.;
 varying vec3 world_normal;
 varying vec3 surface_pos;
-uniform float daylight = 1.;
-uniform float dusk = 0.;
+varying vec3 world_pos;
+#include "res://assets/air.gdshaderinc"
 void vertex(){
 	if(VERTEX.y>1.28 && sip>0.){
 		vec2 neck=VERTEX.yz-vec2(1.27,0.);
@@ -31,6 +31,7 @@ void vertex(){
 		VERTEX.z+=tail*tail*.15*sin(TIME*7.+MODEL_MATRIX[3].x+VERTEX.x*2.);
 	}
 	surface_pos=VERTEX;
+	world_pos=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
 	world_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
 }
 void fragment(){
@@ -40,5 +41,6 @@ void fragment(){
 	vec3 shade=mix(vec3(.68,.72,.79),vec3(1.04,1.01,.93),smoothstep(-.33,.89,sun));
 	float stroke=sin(surface_pos.y*32.+1.8*sin(surface_pos.x*4.)+surface_pos.z*4.);
 	float grain=smoothstep(.87,.99,stroke)*.025;
-	ALBEDO=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.36,.49,.67),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
+	vec3 lit=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.36,.49,.67),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
+	ALBEDO=mix(lit,horizon_color(),air(distance(world_pos.xz,CAMERA_POSITION_WORLD.xz)));
 }

@@ -6,7 +6,6 @@ uniform vec2 heading;
 uniform float speed;
 uniform vec2 float_xz;
 uniform float float_active;
-#include "res://assets/horizon.gdshaderinc"
 varying vec2 p;
 float hash(vec2 a){return fract(sin(dot(a,vec2(127.1,311.7)))*43758.5453);}
 float noise2(vec2 a){
@@ -14,12 +13,14 @@ float noise2(vec2 a){
 	f=f*f*(3.-2.*f);
 	return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
 }
+#include "res://assets/air.gdshaderinc"
 void vertex(){p=(MODEL_MATRIX*vec4(VERTEX,1.)).xz; VERTEX.y=.028*sin(p.x*.85+p.y*.76+TIME*.95)+.018*sin(p.y*1.18-TIME*1.28);}
 void fragment(){
 	float t=mod(TIME,900.);
 	float far_view=distance(p,CAMERA_POSITION_WORLD.xz);
-	// Glints and ripples shrink below a pixel far out and only shimmer, so they settle before the haze.
+	// Far water loses its texture: glints and ripples go first, then swell, shallows and what shows through settle into one calm colour, so distant land rests on open sea.
 	float calm=1.-smoothstep(22.,64.,far_view);
+	float settle=smoothstep(34.,95.,far_view);
 	vec2 q=p+vec2(.35*sin(p.y*.48+t*.38),.12*sin(p.x*1.2+t*.68));
 	float swell=noise2(q*.24+vec2(.04*t,0.));
 	float longwave=noise2(q*vec2(.57,3.7)-vec2(.14*t,.33*t));
@@ -57,6 +58,11 @@ void fragment(){
 	sea*=1.+.047*trough*calm;
 	float shadow=1.-smoothstep(.65,1.23,length(vec2(dot(rel-vec2(.22,.10),heading)/2.05,dot(rel-vec2(.22,.10),vec2(-heading.y,heading.x))/.84)));
 	sea=mix(sea,vec3(.064,.31,.33),.46*shadow);
+	// Open water with its swell at its average and the sea floor showing through (the floor reads as this dark teal in the scene texture).
+	vec3 open_sea=mix(vec3(.002,.177,.212),mix(vec3(.1175,.564,.615),vec3(.54,.73,.74),sky*.67),.7975);
+	sea=mix(sea,open_sea,settle);
 	vec3 near_water=sea*mix(vec3(.25,.38,.57),vec3(1.),daylight)+vec3(.12,.05,.02)*dusk;
-	ALBEDO=mix(near_water,horizon_color(),horizon_haze(far_view));
+	// Seen at a low angle, water mirrors more of the sky, so the calm far sea brightens toward the horizon where its glints are gone.
+	near_water=mix(near_water,horizon_color(),.38*smoothstep(20.,150.,far_view));
+	ALBEDO=mix(near_water,horizon_color(),air(far_view));
 }
