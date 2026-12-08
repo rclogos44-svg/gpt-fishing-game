@@ -3,12 +3,18 @@ render_mode cull_disabled,unshaded;
 uniform bool swimming = false;
 uniform bool walking = false;
 uniform float meal_lift=0.;
+uniform float sip=0.;
 uniform float cast_lift=0.;
 varying vec3 world_normal;
 varying vec3 surface_pos;
 uniform float daylight = 1.;
 uniform float dusk = 0.;
 void vertex(){
+	if(VERTEX.y>1.28 && sip>0.){
+		vec2 neck=VERTEX.yz-vec2(1.27,0.);
+		float tilt=-.19*sip;
+		VERTEX.yz=vec2(1.27,0.)+mat2(vec2(cos(tilt),sin(tilt)),vec2(-sin(tilt),cos(tilt)))*neck;
+	}
 	if(VERTEX.y>.84 && VERTEX.y<1.30 && VERTEX.z>.10){
 		float hand=smoothstep(.12,.37,VERTEX.z);
 		VERTEX.y+=hand*(.41*meal_lift+.46*cast_lift);
