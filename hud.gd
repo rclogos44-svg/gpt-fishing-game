@@ -133,25 +133,19 @@ func draw_reel() -> void:
 	var brass:=Color("#bf9259")
 	var mint:=Color("#acf4d5")
 	var track:=Color("#2d5355")
-	var radius:=81.0
-	draw_circle(center+Vector2(0,4),105,Color("#13323599"),true,-1,true)
-	draw_circle(center,105,Color("#624c37"),true,-1,true)
-	draw_circle(center,103,GOLD,true,-1,true)
-	draw_circle(center,101,Color("#203b3d"),true,-1,true)
-	draw_arc(center,96,0,TAU,128,brass,1.5,true)
-	for i in 48:
-		var u:=Vector2.from_angle(i*TAU/48.)
-		draw_line(center+u*(89 if i%4==0 else 92),center+u*95,brass,1.2,true)
+	var radius:=75.0
+	draw_circle(center,94,Color("#203b3df5"),true,-1,true)
+	draw_arc(center,93,0,TAU,112,brass,1.5,true)
 	draw_arc(center,radius,0,TAU,128,track,14,true)
 	var first:=reel.arc_angle-reel.half_width
 	var last:=reel.arc_angle+reel.half_width
-	draw_arc(center,radius,first,last,44,GOLD,17,true)
-	draw_arc(center,radius,first+.016,last-.016,44,Color("#4e9789"),10,true)
+	draw_arc(center,radius,first,last,44,GOLD,13,true)
+	draw_arc(center,radius,first+.016,last-.016,44,Color("#4e9789"),8,true)
 	for a in [first,last]:
 		var u:=Vector2.from_angle(a)
 		draw_line(center+u*(radius-10),center+u*(radius+10),PAPER,3,true)
-	draw_arc(center,60,0,TAU,96,track,3,true)
-	draw_arc(center,60,-PI/2,-PI/2+TAU*reel.progress,96,mint,4,true)
+	draw_arc(center,54,0,TAU,96,track,3,true)
+	draw_arc(center,54,-PI/2,-PI/2+TAU*reel.progress,96,mint,4,true)
 	draw_texture_rect(portraits[reel.species],Rect2(center+Vector2(-36,-34),Vector2(72,36)),false)
 	centered("%d%%" % roundi(100*reel.progress),center,center.y+25,27,PAPER,title_font)
 	centered("REELED IN",center,center.y+39,11,Color("#bfd4c6"),sans)
@@ -162,11 +156,11 @@ func draw_reel() -> void:
 	draw_set_transform(marker,reel.fish_angle+(PI/2 if reel.fish_clockwise else -PI/2),Vector2.ONE)
 	fish_stamp(Vector2.ZERO,.64,INK)
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-	var nameplate:=Rect2(center+Vector2(-114,112),Vector2(228,66))
+	var nameplate:=Rect2(center+Vector2(-114,101),Vector2(228,66))
 	panel(nameplate,Color("#173b40f2"),9)
-	centered(NAMES[reel.species],center,center.y+134,20,PAPER,title_font)
-	centered("Space or mouse • hold clockwise",center,center.y+153,14,PAPER,sans)
-	centered("Release to turn back",center,center.y+170,13,Color("#bfd4c6"),sans)
+	centered(NAMES[reel.species],center,center.y+123,20,PAPER,title_font)
+	centered("Space or mouse • hold clockwise",center,center.y+142,14,PAPER,sans)
+	centered("Release to turn back",center,center.y+159,13,Color("#bfd4c6"),sans)
 
 func slot_rect(i:int) -> Rect2:
 	var width:=minf(55,(size.x-36)/10.)
