@@ -41,9 +41,7 @@ var thirst := 90.0
 var day_minutes := 525.0
 var autosave := 0.0
 var ui_tick := 0.0
-var fight_time := 0.0
-var drag := 1
-var stamina := 1.0
+var reel := preload("res://circle_reel.gd").new()
 var aimed := false
 var aim_point := Vector3.ZERO
 var sunlight := DirectionalLight3D.new()
@@ -78,7 +76,6 @@ var logbook := ConfigFile.new()
 var clock := 0.0
 var timer := 0.0
 var target := 0
-var progress := 0.0
 var tension := 0.0
 var speed := 0.0
 var note := ""
@@ -236,7 +233,7 @@ func _ready() -> void:
 	lamps.append(beacon)
 	var glass:=paint("ffd68d")
 	glass.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	boat.position = Harbor.berth(0)+Vector3(1.0,0,.6)
+	boat.position = Harbor.berth(0)+Vector3(5.2,0,6.5)
 	boat.rotation.y = -.30
 	frame = boat.position
 	update_camera(1)
@@ -281,8 +278,9 @@ func _ready() -> void:
 	for part in angler.find_children("*","MeshInstance3D",true,false): part.material_override=seated_paint
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
+	hud.reel=reel
 	canvas.add_child(hud)
-	logbook.load("user://journal.cfg")
+	logbook.load("user://circle-prototype.cfg")
 	for i in SPECIES.size():
 		pocket[i]=maxi(0,logbook.get_value("pocket",SPECIES[i],0))
 		counts[i] = logbook.get_value("catch",SPECIES[i],0)
@@ -326,7 +324,7 @@ func save_game() -> void:
 		logbook.set_value("pocket",SPECIES[i],pocket[i])
 	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY}
 	for key in state: logbook.set_value("harbor",key,state[key])
-	logbook.save("user://journal.cfg")
+	logbook.save("user://circle-prototype.cfg")
 
 func update_world(dt: float) -> void:
 	day_minutes=fmod(day_minutes+dt*2.4,1440.0)
@@ -631,8 +629,6 @@ func _input(event: InputEvent) -> void:
 					cancel_drag()
 					active_slot=posmod(event.keycode-KEY_1,10)
 					refresh_slots()
-			KEY_Q:
-				if phase==Phase.REEL: drag=(drag+1)%3
 			KEY_ESCAPE:
 				cancel_drag()
 				trading=false
@@ -641,6 +637,8 @@ func _input(event: InputEvent) -> void:
 		drag_motion(event.position)
 	if event is InputEventMouseButton and handle_pointer(event): return
 	if event is InputEventMouseButton and event.pressed:
+		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.BITE:
+			taps=true
 		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(hud.get_local_mouse_position()) and hud.slot_at(hud.get_local_mouse_position())<0:
 			var at: Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(event.position),camera.project_ray_normal(event.position))
 			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at):
@@ -720,7 +718,7 @@ func update_wildlife() -> void:
 			bird.get_child(j+1).rotation.z = (-1 if j==0 else 1)*(.13+.32*sin(clock*3.6+i))
 
 func status(action: String, detail: String) -> void:
-	if hud.action!=action or hud.detail!=detail or phase==Phase.REEL:
+	if hud.action!=action or hud.detail!=detail:
 		hud.action = action
 		hud.detail = detail
 		hud.queue_redraw()
@@ -731,7 +729,7 @@ func finish(message: String) -> void:
 	timer = 3.0
 	float_body.hide()
 	line_mesh.hide()
-	hud.tension = -1
+	reel.active = false
 	if is_instance_valid(prize): prize.queue_free()
 	prize = null
 
@@ -818,7 +816,7 @@ func _physics_process(dt: float) -> void:
 	timer -= dt
 	var tap := taps or Input.is_action_just_pressed("ui_select")
 	taps = false
-	var holding := Input.is_action_pressed("ui_select")
+	var holding := Input.is_action_pressed("ui_select") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	boat.position.y = .045*sin(clock*1.8)
 	boat.rotation.z = .021*sin(clock*1.5)
 	boat.rotation.x = .032*sin(clock*1.9+.3)
@@ -882,52 +880,31 @@ func _physics_process(dt: float) -> void:
 				sound(NIBBLE,-9)
 				timer=3.5
 		Phase.BITE:
-			status("A bite!","Press Space to set the hook")
+			status("A bite!","Bite!  Click or press Space to hook")
 			float_body.position.y = -.09+.055*sin(clock*17)
 			if tap or holding:
 				phase=Phase.REEL
-				progress=0
+				reel.begin(target,Catalog.RANK[target])
 				tension=.30
-				fight_time=0
-				drag=1
-				stamina=1
+				hud.show_book=false
+				hud.chart=false
 				prize=painted(FISH[target],true)
 				add_child(prize)
 			elif timer<=0: finish("The fish slipped away")
 		Phase.REEL:
-			fight_time+=dt
-			var rank: int=Catalog.RANK[target]
-			var beat:=fmod(fight_time,4.6-rank*.22)
-			var running:=beat<1.25+rank*.10
-			var direction:=1 if int(fight_time/(4.6-rank*.22))%2==0 else -1
-			var steer:=movement().x
-			var braced:=steer*direction<-.45
-			var pull:=.065+.027*rank+.043*drag
-			if running: pull+=.11
-			if braced: pull*=.54
-			tension=clampf(tension+dt*(pull if holding else (-.68-.10*(2-drag))),0,1)
-			if running and braced: stamina=maxf(0,stamina-dt*.18)
-			if holding:
-				stamina=maxf(0,stamina-dt*.11)
-				progress+=dt*(.21+.043*drag+.095*(1-stamina))*(.84 if running else 1.35)
-			elif running and not braced: progress-=dt*.055
-			progress=clampf(progress,0,1)
-			if holding and clock>next_tick:
-				sound(CLICK,-16)
-				next_tick=clock+.19
-			hud.tension=tension
-			hud.stamina=stamina
-			hud.progress=progress
-			var order: String=("Brace left (A)" if direction>0 else "Brace right (D)") if running else "Fish tiring — reel now"
-			var drag_name: String=["Light","Medium","Firm"][drag]
-			status("Ease off!" if tension>.82 else order,"Space reel   ·   Q drag: %s   ·   Line in %d%%" % [drag_name,progress*100])
-			float_body.position = cast_at.lerp(actor().to_global(Vector3(.4,.12,1.3)),progress)+Vector3(sin(clock*5)*.17,0,cos(clock*4)*.10)
-			prize.position = float_body.position+Vector3(0,-.09,0)
-			prize.rotation.y = -.48*direction+sin(clock*(6 if running else 2))*.32
-			prize.position.x+=float(direction)*(.48 if running else .15)*(1-progress)
-			float_body.position.x=prize.position.x
-			if tension>=1: finish("Line snapped — ease off sooner")
-			elif progress>=1:
+			reel.advance(dt,holding)
+			tension=lerpf(tension,.45 if reel.on_target else .81,1.-exp(-dt*3.))
+			if reel.on_target and clock>next_tick:
+				sound(CLICK,-20)
+				next_tick=clock+.32
+			hud.queue_redraw()
+			var landing:=actor().to_global(Vector3(.4,.12,1.3))
+			var sway:=Vector3(cos(reel.fish_angle)*.72,0,sin(reel.fish_angle)*.38)
+			float_body.position=cast_at.lerp(landing,reel.progress)+sway*(1.-reel.progress)
+			prize.position=float_body.position+Vector3(0,-.13,0)
+			prize.rotation.y=lerp_angle(prize.rotation.y,PI+sin(reel.fish_angle)*.66,1.-exp(-dt*4.))
+			if reel.escaped(): finish("The fish slipped the hook")
+			elif reel.progress>=1.0:
 				counts[target]+=1
 				deck.add_fish(target,0,prize.global_position,true)
 				prize.hide()
@@ -935,7 +912,7 @@ func _physics_process(dt: float) -> void:
 				phase = Phase.LANDED
 				sound(CHIME,-9)
 				timer = 1.6
-				hud.tension = -1
+				reel.active = false
 				float_body.hide()
 				line_mesh.hide()
 		Phase.LANDED:
