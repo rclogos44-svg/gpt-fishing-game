@@ -4,6 +4,7 @@ var title_font := preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
 var sans := preload("res://assets/type/LiberationSans-Regular.ttf")
 const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
+var can_consume:=false
 var title_open:=true
 var selected:=0
 var slots: Array=[]
@@ -78,7 +79,7 @@ func _draw() -> void:
 		draw_string(sans,play.position+Vector2(0,31),"Play",HORIZONTAL_ALIGNMENT_CENTER,play.size.x,22,INK)
 		return
 	var navy := Color("#173b40ef")
-	panel(Rect2(20,18,255,64),navy,12)
+	panel(Rect2(20,18,151,64),navy,12)
 	draw_arc(Vector2(54,50),21,0,TAU,48,GOLD,1.5,true)
 	for i in 8:
 		var u := Vector2.from_angle(i*PI/4)
@@ -86,26 +87,21 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([Vector2(61,35),Vector2(57,54),Vector2(49,48)]),GOLD)
 	draw_colored_polygon(PackedVector2Array([Vector2(47,65),Vector2(49,48),Vector2(57,54)]),PAPER)
 	ink(time_text,Vector2(87,48),23,PAPER,title_font)
-	ink(str(money)+" coins",Vector2(88,68),14,GOLD)
-	var hint := detail if not detail.is_empty() else action
-	if detail.begins_with("WASD to move") or detail=="WASD to walk": hint=action
-	if reel.active: hint="Track the fish"
-	var hint_width:=231.0
-	var lines:=sans.get_multiline_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14).y
-	var info_height:=84.0+lines
-	panel(Rect2(20,88,255,info_height),navy)
+	draw_circle(Vector2(93,63),5,GOLD)
+	ink(str(money),Vector2(105,68),14,PAPER)
+	panel(Rect2(20,87,151,48),navy,9)
 	for i in 2:
-		var y:=110+i*23
-		ink("Hunger" if i==0 else "Thirst",Vector2(33,y),14,PAPER)
-		panel(Rect2(91,y-9,84,6),Color("#47605f"),3)
-		panel(Rect2(91,y-9,84*(hunger if i==0 else thirst)/100.0,6),GOLD if i==0 else Color("#81c6d2"),3)
-		ink(("F  Eat ×%d" % food) if i==0 else ("G  Drink ×%d" % water),Vector2(184,y),14,PAPER)
-	ink("WASD Move   ·   Right-drag Look   ·   M Map",Vector2(33,156),13,Color("#b9cbbd"))
-	draw_multiline_string(sans,Vector2(33,175),hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14,-1,PAPER)
-	journal_rect = Rect2(size.x-206,20,186,45)
+		var y:=92+i*20
+		var item:=8+i
+		draw_texture_rect(portraits[item],Rect2(27,y,30,16),false)
+		var fraction:=clampf((hunger if i==0 else thirst)/100.0,0,1)
+		panel(Rect2(64,y+5,94,6),Color("#47605f"),3)
+		if fraction>0:
+			panel(Rect2(64,y+5,94*fraction,6),GOLD if i==0 else Color("#81c6d2"),3)
+	journal_rect = Rect2(size.x-118,20,98,45)
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
-	ink("Journal   %d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
+	ink("%d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
 	draw_hotbar()
 	if reel.active: draw_reel()
 	if show_book and not shop: draw_items()
@@ -166,11 +162,9 @@ func draw_reel() -> void:
 	draw_set_transform(marker,reel.fish_angle+(PI/2 if reel.fish_clockwise else -PI/2),Vector2.ONE)
 	fish_stamp(Vector2.ZERO,.64,INK)
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-	var nameplate:=Rect2(center+Vector2(-114,101),Vector2(228,66))
+	var nameplate:=Rect2(center+Vector2(-114,101),Vector2(228,31))
 	panel(nameplate,Color("#173b40f2"),9)
 	centered(NAMES[reel.species],center,center.y+123,20,PAPER,title_font)
-	centered("Hold Space or click  ↻",center,center.y+142,14,PAPER,sans)
-	centered("Release  ↺",center,center.y+159,13,Color("#bfd4c6"),sans)
 
 func slot_rect(i:int) -> Rect2:
 	var width:=minf(55,(size.x-36)/10.)
@@ -191,6 +185,10 @@ func draw_hotbar() -> void:
 		if id<0: continue
 		draw_texture_rect(portraits[id],Rect2(r.position+Vector2(3,10),Vector2(r.size.x-6,28)),false)
 		ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
+	if can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [8,9]:
+		var tip:=slot_rect(active_slot).get_center()-Vector2(36,55)
+		panel(Rect2(tip,Vector2(72,24)),INK,6)
+		draw_string(sans,tip+Vector2(0,17),"F  Eat" if slots[active_slot]==8 else "G  Drink",HORIZONTAL_ALIGNMENT_CENTER,72,14,PAPER)
 	if drag_item>=0:
 		if drop_target.has_area():
 			draw_rect(drop_target,GOLD if over_cooler else Color("#f9e4bd"),false,2)
