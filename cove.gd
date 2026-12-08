@@ -3,10 +3,12 @@ extends Node3D
 const SKIFF = preload("res://assets/marigold_skiff.glb")
 const ANGLER = preload("res://assets/angler.glb")
 const LAND = preload("res://assets/bellwater_headlands.glb")
-const FISH = [preload("res://assets/sprat.glb"),preload("res://assets/wrasse.glb"),preload("res://assets/bass.glb")]
+const Catalog = preload("res://fish_catalog.gd")
+const Harbor = preload("res://harbor.gd")
 const HUD = preload("res://hud.gd")
-const SPECIES = ["Silver sprat","Copper wrasse","Lantern bass"]
-const SHOALS = [Vector3(-2.6,0,3.7),Vector3(-7,0,-3.5),Vector3(7.6,0,-5.1)]
+const FISH = Catalog.MODELS
+const SPECIES = Catalog.NAMES
+const SHOALS = [Vector3(-17,0,3),Vector3(-8,0,-14),Vector3(18,0,-15),Vector3(32,0,6),Vector3(-44,0,17),Vector3(4,0,36),Vector3(52,0,-25),Vector3(-45,0,-38)]
 enum Phase { SAIL, CAST, WAIT, BITE, REEL, LANDED }
 var phase := Phase.SAIL
 var boat := Node3D.new()
@@ -25,7 +27,35 @@ var cast_at := Vector3.ZERO
 var prize: Node3D
 var swimmers: Array[Node3D] = []
 var gulls: Array[Node3D] = []
-var counts := [0,0,0]
+var counts := [0,0,0,0,0,0,0,0]
+var hold := [0,0,0,0,0,0,0,0]
+var walker := Node3D.new()
+var walking := false
+var island := 0
+var trading := false
+var money := 12
+var food := 1
+var bottles := 1
+var hunger := 90.0
+var thirst := 90.0
+var day_minutes := 525.0
+var autosave := 0.0
+var ui_tick := 0.0
+var fight_time := 0.0
+var drag := 1
+var stamina := 1.0
+var aimed := false
+var aim_point := Vector3.ZERO
+var labels: Array[Label3D] = []
+var sunlight := DirectionalLight3D.new()
+const Cabin = preload("res://cabin.gd")
+var cabin := Cabin.new()
+var inside := false
+var outdoor_environment: Environment
+var sky_mat := ShaderMaterial.new()
+var gait := ShaderMaterial.new()
+var lamps: Array[MeshInstance3D] = []
+var market_message := ""
 var logbook := ConfigFile.new()
 var clock := 0.0
 var timer := 0.0
@@ -108,10 +138,13 @@ func painted(scene: PackedScene, swimming := false) -> Node3D:
 
 func _ready() -> void:
 	add_child(audio)
-	add_child(painted(LAND))
+	add_child(cabin)
+	var coast := painted(LAND)
+	add_child(coast)
+	coast.scale = Harbor.SCALE
 	var mirrored: Node3D = painted(LAND)
 	add_child(mirrored)
-	mirrored.scale.y = -1
+	mirrored.scale = Harbor.SCALE*Vector3(1,-1,1)
 	for child in mirrored.find_children("*","MeshInstance3D",true,false):
 		child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var floor_mesh := PlaneMesh.new()
@@ -125,7 +158,7 @@ func _ready() -> void:
 	tide.shader = preload("res://assets/tide.gdshader")
 	var surface := mesh_node(self,ocean,tide)
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var sun := DirectionalLight3D.new()
+	var sun := sunlight
 	add_child(sun)
 	sun.rotation_degrees = Vector3(-46,-39,0)
 	sun.light_color = Color("#fff0d8")
@@ -135,13 +168,13 @@ func _ready() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = Sky.new()
-	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = preload("res://assets/sky.gdshader")
 	env.sky.sky_material = sky_mat
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#e0ebf3")
 	env.ambient_light_energy = .75
 	add_child(camera)
+	outdoor_environment=env
 	camera.environment = env
 	camera.fov = 46
 	camera.far = 185
@@ -149,7 +182,40 @@ func _ready() -> void:
 	boat.add_child(painted(SKIFF))
 	boat.add_child(angler)
 	angler.add_child(painted(ANGLER))
-	boat.position = Vector3(.4,0,5.2)
+	angler.scale = Vector3.ONE*.70
+	angler.position.y = .19
+	add_child(walker)
+	walker.add_child(painted(preload("res://assets/walker.glb")))
+	gait=mat_cache["boat_paint"].duplicate()
+	for part in walker.find_children("*","MeshInstance3D",true,false):
+		part.material_override=gait
+	walker.scale = Vector3.ONE*.72
+	walker.hide()
+	var vendor := painted(preload("res://assets/fishmonger.glb"))
+	add_child(vendor)
+	vendor.position = Vector3(-35.0,2.95,-18.55)
+	vendor.scale = Vector3.ONE*.76
+	# The lettering sits on the front face of the hanging plank.
+	var lettering:=Label3D.new()
+	lettering.text="MERCHANT"
+	lettering.font=preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
+	lettering.font_size=90
+	lettering.pixel_size=.0082
+	lettering.outline_size=0
+	lettering.modulate=Color("#ffe2a0")
+	lettering.position=Vector3(-14.05*2.5,3.109*1.9,-6.979*2.5)
+	add_child(lettering)
+	for i in Harbor.CENTERS.size():
+		signpost(Harbor.NAMES[i],Harbor.dock(i)+Vector3(0,1.55,-1))
+	# Fixed harbor lamps remain visible across the water after dusk.
+	for p in [Vector3(-35,5.23,-17.7),Vector3(-27.24,5.42,-18.86),Vector3(-31.53,2.54,-.3),Vector3(25,2.54,-15.25),Vector3(42.5,2.54,30.50)]:
+		var lamp:=bead(self,p,Vector3(.095,.14,.095),"ffd68d")
+		lamps.append(lamp)
+	var beacon:=bead(self,Vector3(25,(2.84+4.91)*1.9,-12.7*2.5),Vector3(1.33,.51,1.33),"ffd68d")
+	lamps.append(beacon)
+	var glass:=paint("ffd68d")
+	glass.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	boat.position = Harbor.berth(0)+Vector3(1.0,0,.6)
 	boat.rotation.y = -.30
 	frame = boat.position
 	update_camera(1)
@@ -163,7 +229,7 @@ func _ready() -> void:
 	bead(float_body,Vector3(0,.14,0),Vector3(.084,.085,.084),"e55e3e")
 	bead(float_body,Vector3(0,.26,0),Vector3(.023,.095,.023),"f6be59")
 	float_body.hide()
-	for i in 3:
+	for i in SHOALS.size():
 		for j in 5:
 			var fish: Node3D = painted(FISH[i],true)
 			add_child(fish)
@@ -180,23 +246,223 @@ func _ready() -> void:
 			bead(wing,Vector3(side*.28,.07,.035),Vector3(.37,.045,.12),"f6e8ce")
 			var end := bead(wing,Vector3(side*.60,.11,.13),Vector3(.17,.032,.085),"535e63")
 			end.rotation.y = -side*.40
+		bird.scale = Vector3.ONE*.49
 		gulls.append(bird)
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
 	canvas.add_child(hud)
 	logbook.load("user://journal.cfg")
-	for i in 3:
+	for i in SPECIES.size():
 		counts[i] = logbook.get_value("catch",SPECIES[i],0)
+		hold[i] = logbook.get_value("hold",SPECIES[i],0)
+	money = logbook.get_value("harbor","coins",12)
+	food = logbook.get_value("harbor","food",1)
+	bottles = logbook.get_value("harbor","water",1)
+	hunger = logbook.get_value("harbor","hunger",90.0)
+	thirst = logbook.get_value("harbor","thirst",90.0)
+	day_minutes = logbook.get_value("harbor","time",525.0)
+	var saved_boat: Vector3 = logbook.get_value("harbor","boat",boat.position)
+	if Harbor.water(saved_boat,.7): boat.position=saved_boat
+	boat.rotation.y=logbook.get_value("harbor","heading",boat.rotation.y)
+	island=clampi(logbook.get_value("harbor","island",0),0,2)
+	var feet: Vector3=logbook.get_value("harbor","feet",Harbor.dock(island))
+	if logbook.get_value("harbor","ashore",false) and Harbor.ground(feet,island)>=0:
+		set_ashore(true,feet)
+		if island==0 and logbook.get_value("harbor","indoors",false):
+			var location: Vector3=logbook.get_value("harbor","room_position",Cabin.ENTRY)
+			enter_home(location if Cabin.walkable(location) else Cabin.ENTRY)
+	frame=actor().position
 	hud.counts = counts
+	hud.hold = hold
+	update_world(0)
+
+func signpost(words: String, p: Vector3) -> void:
+	var label := Label3D.new()
+	label.text=words
+	label.position=p
+	label.font=preload("res://assets/type/LiberationSans-Regular.ttf")
+	label.font_size=32
+	label.pixel_size=.014
+	label.double_sided=false
+	label.outline_size=6
+	label.modulate=Color("ffe8b4")
+	label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	add_child(label)
+	labels.append(label)
+
+func actor() -> Node3D:
+	return walker if walking else boat
+
+func save_game() -> void:
+	for i in counts.size():
+		logbook.set_value("catch",SPECIES[i],counts[i])
+		logbook.set_value("hold",SPECIES[i],hold[i])
+	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":walker.position-Cabin.ORIGIN if inside else Cabin.ENTRY}
+	for key in state: logbook.set_value("harbor",key,state[key])
+	logbook.save("user://journal.cfg")
+
+func update_world(dt: float) -> void:
+	day_minutes=fmod(day_minutes+dt*2.4,1440.0)
+	hunger=maxf(0,hunger-dt*(.12 if walking else .086))
+	thirst=maxf(0,thirst-dt*(.15 if walking else .115))
+	autosave+=dt
+	if autosave>=10:
+		save_game()
+		autosave=0
+	ui_tick-=dt
+	if ui_tick>0: return
+	ui_tick=.20
+	var daylight := smoothstep(-.28,.27,sin((day_minutes-360)*TAU/1440))
+	var dusk := (1.0-absf(2.0*daylight-1.0))
+	for mat in [sky_mat,tide,gait,mat_cache["boat_paint"],mat_cache["fish_paint"]]:
+		mat.set_shader_parameter("daylight",daylight)
+		mat.set_shader_parameter("dusk",dusk)
+	for lamp in lamps: lamp.visible=daylight<.48
+	sunlight.light_energy=.15+.85*daylight
+	outdoor_environment.ambient_light_energy=.34+.41*daylight
+	for label in labels:
+		var distance:=actor().position.distance_to(label.position)
+		label.visible=distance<25 and distance>2.7 and not trading
+		label.pixel_size=clampf(distance*.00065,.004,.013)
+	hud.player_pos=Vector2(Harbor.HOME.x,Harbor.HOME.z) if inside else Vector2(actor().position.x,actor().position.z)
+	if inside: gait.set_shader_parameter("daylight",1.0)
+	hud.time_text="%02d:%02d" % [int(day_minutes)/60,int(day_minutes)%60]
+	hud.money=money
+	hud.hunger=hunger
+	hud.thirst=thirst
+	hud.food=food
+	hud.water=bottles
+	hud.shop=trading
+	hud.shop_note=market_message
+	hud.cargo_value=cargo_value()
+	hud.queue_redraw()
+
+func cargo_value() -> int:
+	var value := 0
+	for i in hold.size(): value+=hold[i]*Catalog.PRICE[i]
+	return value
+
+func supply(eat: bool) -> void:
+	if eat and food>0 and hunger<99:
+		food-=1
+		hunger=minf(100,hunger+45)
+	elif not eat and bottles>0 and thirst<99:
+		bottles-=1
+		thirst=minf(100,thirst+50)
+	else: return
+	save_game()
+	ui_tick=0
+
+func trade(choice: int) -> void:
+	if not trading: return
+	var value := cargo_value()
+	match choice:
+		1:
+			if value==0: market_message="Your hold is empty."
+			else:
+				money+=value
+				hold.fill(0)
+				market_message="Sold your catch for %d coins." % value
+		2,3:
+			var cost := 4 if choice==2 else 3
+			if money<cost: market_message="You need %d coins." % cost
+			else:
+				money-=cost
+				if choice==2: food+=1
+				else: bottles+=1
+				market_message="Packed in your satchel."
+	ui_tick=0
+	save_game()
+
+func set_ashore(value: bool, feet: Vector3) -> void:
+	walking=value
+	walker.position=feet
+	walker.visible=value
+	angler.visible=not value
+	rod.reparent(actor(),false)
+	speed=0
+	trading=false
+
+func enter_home(local_feet: Vector3) -> void:
+	inside=true
+	note=""
+	walker.position=Cabin.ORIGIN+local_feet
+	walker.rotation.y=PI
+	rod.hide()
+	line_mesh.hide()
+	camera.environment=cabin.ambience
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.size=5.45
+	camera.position=Cabin.ORIGIN+Vector3(2.1,4.55,6.60)
+	camera.look_at(Cabin.ORIGIN+Vector3(0,.74,0))
+	gait.set_shader_parameter("daylight",1.0)
+
+func leave_home() -> void:
+	inside=false
+	note=""
+	walker.position=Harbor.HOME
+	walker.rotation.y=0
+	rod.show()
+	camera.environment=outdoor_environment
+	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	frame=walker.position
+	update_camera(1.0)
+
+func interact() -> void:
+	if phase!=Phase.SAIL: return
+	if inside:
+		var local_feet:=walker.position-Cabin.ORIGIN
+		if local_feet.z>1.04:
+			leave_home()
+		elif Cabin.beside_bed(local_feet):
+			day_minutes=420
+			note="Rested until morning"
+			timer=2.5
+	elif trading:
+		trading=false
+	elif not walking:
+		island=Harbor.nearest_dock(boat.position)
+		if boat.position.distance_to(Harbor.berth(island))>4.5: return
+		boat.position=Harbor.berth(island)
+		boat.rotation.y=0
+		set_ashore(true,Harbor.dock(island))
+	elif walker.position.distance_to(Harbor.dock(island))<2.7:
+		set_ashore(false,walker.position)
+	elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2:
+		trading=true
+		hud.show_book=false
+		market_message="Fresh bread and spring water."
+	elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5:
+		enter_home(Cabin.ENTRY)
+	ui_tick=0
+	save_game()
 
 func update_camera(dt: float) -> void:
-	frame = frame.lerp(boat.position,1-exp(-dt*4.0))
-	var offset := Vector3(0,5.4,9.6)*camera_distance
+	if inside: return
+	frame = frame.lerp(actor().position,1-exp(-dt*4.0))
+	var offset := (Vector3(0,6.1,7.7) if walking else Vector3(0,5.7,10.5))*camera_distance
 	camera.position = frame+offset
 	camera.look_at(frame+Vector3(0,1.63,-3.9))
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_E: interact()
+			KEY_F: supply(true)
+			KEY_G: supply(false)
+			KEY_1,KEY_2,KEY_3: trade(event.keycode-KEY_1+1)
+			KEY_Q:
+				if phase==Phase.REEL: drag=(drag+1)%3
+			KEY_ESCAPE:
+				trading=false
+				ui_tick=0
 	if event is InputEventMouseButton and event.pressed:
+		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.journal_rect.has_point(hud.get_local_mouse_position()):
+			var at: Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(event.position),camera.project_ray_normal(event.position))
+			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at):
+				aim_point=at
+				aimed=true
+				taps=true
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP: camera_distance = maxf(.76,camera_distance-.08)
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: camera_distance = minf(1.32,camera_distance+.08)
 	if event is InputEventKey and event.keycode==KEY_SPACE and event.pressed and not event.echo:
@@ -210,7 +476,7 @@ func update_wildlife() -> void:
 		var rx := 1.37+.15*j
 		var rz := .70+.14*j
 		var fish := swimmers[i]
-		fish.position = SHOALS[group]+Vector3(rx*cos(a),-.16-.10*sin(2*a)-.048*j,rz*sin(a))
+		fish.position = SHOALS[group]+Vector3(rx*cos(a),-.88-.13*sin(2*a)-.052*j,rz*sin(a))
 		fish.rotation = Vector3(.08*sin(3*a),atan2(-rz*cos(a),-rx*sin(a))+.08*sin(clock*7+j),.035*sin(a))
 	for i in gulls.size():
 		var a := clock*.10+i*2.2
@@ -236,25 +502,76 @@ func finish(message: String) -> void:
 	if is_instance_valid(prize): prize.queue_free()
 	prize = null
 
-func navigate(dt: float) -> void:
+func movement() -> Vector2:
 	var axis := Input.get_vector("ui_left","ui_right","ui_up","ui_down")
 	axis += Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W)))
-	axis = axis.limit_length()
-	speed = move_toward(speed,axis.length(),dt*(1.7 if axis.length()>0 else 1.2))
+	return axis.limit_length()
+
+func navigate(dt: float) -> void:
+	var axis := movement()
+	var cruise := axis.length()*(.82 if minf(hunger,thirst)<12 else 1.0)
+	speed = move_toward(speed,cruise,dt*(1.7 if axis.length()>0 else 1.2))
 	if axis.length()>.02:
 		boat.rotation.y = lerp_angle(boat.rotation.y,atan2(-axis.y,axis.x),1-exp(-dt*5.8))
 	var direction := Vector3(cos(boat.rotation.y),0,-sin(boat.rotation.y))
 	var p := boat.position+direction*dt*4.0*speed
-	var inlet := Vector2((p.x+12)/9.15,(p.z+9)/6.3).length()
-	var point := Vector2((p.x-10)/6.95,(p.z+13)/6.4).length()
-	if minf(inlet,point)>1 and not Rect2(-13.8,-7,3.6,8.8).has_point(Vector2(p.x,p.z)):
-		boat.position.x = clampf(p.x,-17,18)
-		boat.position.z = clampf(p.z,-14,13)
-	for i in 3:
-		if boat.position.distance_to(SHOALS[i])<boat.position.distance_to(SHOALS[target]): target=i
+	if Harbor.water(p,1.15): boat.position=p
+
+func walk(dt: float) -> void:
+	gait.set_shader_parameter("walking",false)
+	if trading: return
+	var axis := movement()
+	if axis.length()<.05: return
+	gait.set_shader_parameter("walking",true)
+	if inside: axis=axis.rotated(-atan2(2.1,6.60))
+	var step := axis*dt*(2.45 if minf(hunger,thirst)<12 else 3.30)
+	for delta in [Vector3(step.x,0,0),Vector3(0,0,step.y)]:
+		var p: Vector3=walker.position+delta
+		if inside:
+			if Cabin.walkable(p-Cabin.ORIGIN): walker.position=p
+			continue
+		var y := Harbor.ground(p,island)
+		if y>=0: walker.position=Vector3(p.x,y,p.z)
+	walker.rotation.y=lerp_angle(walker.rotation.y,atan2(axis.x,axis.y),1-exp(-dt*10))
+	walker.get_child(0).position.y=.055*absf(sin(clock*10))
+
+func cast_spot() -> Variant:
+	if aimed:
+		aimed=false
+		return aim_point
+	var base:=actor().position
+	var yaw:=walker.rotation.y-PI/2 if walking else boat.rotation.y
+	for angle in [0,.6,-.6,1.25,-1.25,PI,2.4,-2.4]:
+		for distance in [5.5,7.5,3.2]:
+			var spot:=Vector3(base.x+cos(yaw+angle)*distance,.02,base.z-sin(yaw+angle)*distance)
+			if Harbor.water(spot): return spot
+	return null
+
+func idle_prompt() -> void:
+	if inside:
+		var p:=walker.position-Cabin.ORIGIN
+		if timer>0 and not note.is_empty(): status(note,"WASD to walk")
+		elif p.z>1.04: status("At the door","E to step outside   ·   WASD to walk")
+		elif Cabin.beside_bed(p): status("Rest by the lantern","E to sleep until morning")
+		else: status("Inside your shack","Walk to the bed to rest or the doorway to leave")
+	elif timer>0 and not note.is_empty(): status(note,"WASD to move   ·   J for your journal")
+	elif trading: status("At the fish market","1 sell catch   ·   2 bread   ·   3 water   ·   E leave")
+	elif walking:
+		if walker.position.distance_to(Harbor.dock(island))<2.7: status("Your skiff","E to board   ·   Walk inland with WASD")
+		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E to sell fish or buy supplies")
+		elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5: status("At your door","E to go inside")
+		else: status(Harbor.NAMES[island],"WASD to walk   ·   Cast beside the water")
+	else:
+		var near:=Harbor.nearest_dock(boat.position)
+		if boat.position.distance_to(Harbor.berth(near))<4.5: status(Harbor.NAMES[near],"E to tie up and step ashore   ·   Space to fish")
+		else:
+			var v:=Harbor.berth(0)-boat.position
+			var bearing:=["N","NE","E","SE","S","SW","W","NW"][posmod(roundi(atan2(v.x,-v.z)/(PI/4)),8)] as String
+			status("Open water","Space or click to cast   ·   Wharf %s, %d m" % [bearing,v.length()])
 
 func _physics_process(dt: float) -> void:
 	clock += dt
+	update_world(dt)
 	timer -= dt
 	var tap := taps or Input.is_action_just_pressed("ui_select")
 	taps = false
@@ -263,31 +580,39 @@ func _physics_process(dt: float) -> void:
 	boat.rotation.z = .021*sin(clock*1.5)
 	boat.rotation.x = .032*sin(clock*1.9+.3)
 	angler.rotation.x = .025*sin(clock*1.9)-(.07 if phase==Phase.REEL else 0.0)
-	tip = Vector3(1.70,2.04,1.02)
+	tip = Vector3(1.48,1.85,.90) if not walking else Vector3(1.70,2.18,.98)
 	var bend := .14
 	if phase==Phase.CAST:
 		tip.y += .68*sin(PI*clampf(timer/.55,0,1))
 	elif phase==Phase.REEL:
 		tip.y -= tension*.48
 		bend += tension*.29
-	draw_cord(rod,Vector3(.05,1.04,.36),tip,Vector3(0,bend,0),.019)
+	draw_cord(rod,Vector3(.04,.92,.26) if not walking else Vector3(.05,1.06,.36),tip,Vector3(0,bend,0),.019)
 	update_wildlife()
 	if phase!=Phase.SAIL: speed = move_toward(speed,0,dt*2)
 	match phase:
 		Phase.SAIL:
-			navigate(dt)
-			var close := boat.position.distance_to(SHOALS[target])<5.5
-			if timer>0: status(note,"Sail with WASD or the arrow keys")
-			elif close: status("Cast into the school","Space to cast   ·   WASD to sail")
-			else: status("Look for schooling fish","WASD or arrow keys to sail")
-			if tap and close:
-				phase = Phase.CAST
-				timer = .55
-				cast_from = boat.to_global(tip)
-				cast_at = SHOALS[target]+Vector3(.3*cos(clock),.02,.34*sin(clock))
-				float_body.position = cast_from
-				float_body.show()
-				line_mesh.show()
+			if walking: walk(dt)
+			else: navigate(dt)
+			idle_prompt()
+			if tap and not trading and not inside:
+				var point: Variant=cast_spot()
+				if point!=null:
+					phase=Phase.CAST
+					gait.set_shader_parameter("walking",false)
+					timer=.55
+					cast_from=actor().to_global(tip)
+					cast_at=point
+					var school:=-1
+					for i in SHOALS.size():
+						if cast_at.distance_to(SHOALS[i])<3.5: school=i
+					target=Catalog.roll(cast_at,day_minutes<360 or day_minutes>1120,school)
+					float_body.position=cast_from
+					float_body.show()
+					line_mesh.show()
+				else:
+					note="Move closer to the shore"
+					timer=2
 		Phase.CAST:
 			status("Casting…","Watch where the float lands")
 			var t := clampf(1-timer/.55,0,1)
@@ -310,26 +635,50 @@ func _physics_process(dt: float) -> void:
 			if tap:
 				phase=Phase.REEL
 				progress=0
-				tension=.12
+				tension=.30
+				fight_time=0
+				drag=1
+				stamina=1
 				prize=painted(FISH[target],true)
 				add_child(prize)
 			elif timer<=0: finish("The fish slipped away")
 		Phase.REEL:
-			tension = maxf(0,tension+dt*((.52+.13*target+.14*sin(clock*3)) if holding else -.90))
-			progress = clampf(progress+dt*(.36 if holding else -.055),0,1)
+			fight_time+=dt
+			var rank: int=Catalog.RANK[target]
+			var beat:=fmod(fight_time,4.6-rank*.22)
+			var running:=beat<1.25+rank*.10
+			var direction:=1 if int(fight_time/(4.6-rank*.22))%2==0 else -1
+			var steer:=movement().x
+			var braced:=steer*direction<-.45
+			var pull:=.14+.072*rank+.12*drag
+			if running: pull+=.32
+			if braced: pull*=.54
+			tension=clampf(tension+dt*(pull if holding else (-.26-.07*(2-drag))),0,1)
+			if running and braced: stamina=maxf(0,stamina-dt*.18)
+			if holding:
+				stamina=maxf(0,stamina-dt*.11)
+				progress+=dt*(.093+.032*drag+.075*(1-stamina))*(.54 if running else 1.35)
+			elif running and not braced: progress-=dt*.055
+			progress=clampf(progress,0,1)
 			if holding and clock>next_tick:
 				sound(CLICK,-16)
 				next_tick=clock+.19
-			hud.tension = minf(tension,1)
-			status("Ease the line!" if tension>.73 else "Reel it in","Hold Space to reel   ·   Release to ease")
-			float_body.position = cast_at.lerp(boat.to_global(Vector3(.4,.12,1.3)),progress)+Vector3(sin(clock*5)*.17,0,cos(clock*4)*.10)
+			hud.tension=tension
+			hud.stamina=stamina
+			hud.progress=progress
+			var order: String=("Brace left (A)" if direction>0 else "Brace right (D)") if running else "Fish tiring — reel now"
+			var drag_name: String=["Light","Medium","Firm"][drag]
+			status("Ease off!" if tension>.82 else order,"Space reel   ·   Q drag: %s   ·   Line in %d%%" % [drag_name,progress*100])
+			float_body.position = cast_at.lerp(actor().to_global(Vector3(.4,.12,1.3)),progress)+Vector3(sin(clock*5)*.17,0,cos(clock*4)*.10)
 			prize.position = float_body.position+Vector3(0,-.09,0)
-			prize.rotation.y = clock*.9
+			prize.rotation.y = -.48*direction+sin(clock*(6 if running else 2))*.32
+			prize.position.x+=float(direction)*(.48 if running else .15)*(1-progress)
+			float_body.position.x=prize.position.x
 			if tension>=1: finish("Line snapped — ease off sooner")
 			elif progress>=1:
 				counts[target]+=1
-				logbook.set_value("catch",SPECIES[target],counts[target])
-				logbook.save("user://journal.cfg")
+				hold[target]+=1
+				save_game()
 				phase = Phase.LANDED
 				sound(CHIME,-9)
 				timer = 2.6
@@ -337,15 +686,15 @@ func _physics_process(dt: float) -> void:
 				float_body.hide()
 				line_mesh.hide()
 		Phase.LANDED:
-			status("Landed a "+SPECIES[target]+"!","Recorded in your catch journal")
-			prize.position = boat.to_global(Vector3(.4,1.25+.18*sin(clock*3),.67))
+			status("Landed a "+SPECIES[target]+"!","%s   ·   %d coins at Dale’s" % [Catalog.GRADES[Catalog.RANK[target]],Catalog.PRICE[target]])
+			prize.position = actor().to_global(Vector3(.4,1.25+.18*sin(clock*3),.67))
 			prize.rotation.y = .4*sin(clock*2)
 			if timer<=0 or tap: finish("Catch recorded")
 	if phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL]:
-		draw_cord(line_mesh,boat.to_global(tip),float_body.position+Vector3.UP*.17,Vector3.DOWN*(.03 if phase==Phase.REEL else .24),.010)
-	elif phase==Phase.SAIL:
+		draw_cord(line_mesh,actor().to_global(tip),float_body.position+Vector3.UP*.17,Vector3.DOWN*(.03 if phase==Phase.REEL else .24),.010)
+	elif phase==Phase.SAIL and not inside:
 		line_mesh.show()
-		draw_cord(line_mesh,boat.to_global(tip),boat.to_global(tip+Vector3(.02,-.46,.02)),Vector3.RIGHT*.018,.009)
+		draw_cord(line_mesh,actor().to_global(tip),actor().to_global(tip+Vector3(.02,-.46,.02)),Vector3.RIGHT*.018,.009)
 	tide.set_shader_parameter("boat_xz",Vector2(boat.position.x,boat.position.z))
 	tide.set_shader_parameter("heading",Vector2(cos(boat.rotation.y),-sin(boat.rotation.y)))
 	tide.set_shader_parameter("speed",speed)

@@ -13,6 +13,8 @@ float noise2(vec2 a){
 	f=f*f*(3.-2.*f);
 	return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
 }
+uniform float daylight = 1.;
+uniform float dusk = 0.;
 void vertex(){p=(MODEL_MATRIX*vec4(VERTEX,1.)).xz; VERTEX.y=.028*sin(p.x*.85+p.y*.76+TIME*.95)+.018*sin(p.y*1.18-TIME*1.28);}
 void fragment(){
 	float t=mod(TIME,900.);
@@ -20,14 +22,16 @@ void fragment(){
 	float swell=noise2(q*.24+vec2(.04*t,0.));
 	float longwave=noise2(q*vec2(.57,3.7)-vec2(.14*t,.33*t));
 	float small=noise2(q*vec2(1.6,7.4)+vec2(.22*t,.47*t));
-	float d=min((length((p-vec2(-12,-9))/vec2(7.8,4.9))-1.)*5.,(length((p-vec2(10,-13))/vec2(5.45,4.8))-1.)*4.8);
+	float d=min((length((p-vec2(-30,-22.5))/vec2(19.5,12.25))-1.)*5.,(length((p-vec2(25,-32.5))/vec2(13.625,12.))-1.)*4.8);
+	d=min(d,(length((p-vec2(42.5,15))/vec2(12.25,10.25))-1.)*8.);
 	float shallows=1.-smoothstep(-.35,3.8,d+.6*swell);
 	vec3 sea=mix(vec3(.075,.458,.55),vec3(.16,.67,.68),swell);
 	sea=mix(sea,vec3(.42,.83,.72),shallows*.78);
 	float sky=1.-smoothstep(-36.,-5.,p.y);
 	sea=mix(sea,vec3(.54,.73,.74),sky*.67);
 	vec3 below=texture(scene,clamp(SCREEN_UV+vec2(longwave-.5,small-.5)*vec2(.016,.004),vec2(.001),vec2(.999))).rgb;
-	float school=min(distance(p,vec2(-2.6,3.7)),min(distance(p,vec2(-7,-3.5)),distance(p,vec2(7.6,-5.1))));
+	float school=min(distance(p,vec2(-17,3)),min(distance(p,vec2(-8,-14)),distance(p,vec2(18,-15))));
+	school=min(school,min(min(distance(p,vec2(32,6)),distance(p,vec2(-44,17))),min(distance(p,vec2(4,36)),min(distance(p,vec2(52,-25)),distance(p,vec2(-45,-38))))));
 	sea=mix(below,sea,mix(.44,.78,smoothstep(1.5,3.4,school))+.035*small);
 	float crest=smoothstep(.694,.717,longwave*.79+small*.21)*(1.-smoothstep(.72,.81,longwave*.79+small*.21));
 	float glint=smoothstep(.69,.82,small)*smoothstep(.42,.72,longwave);
@@ -51,5 +55,5 @@ void fragment(){
 	sea*=1.+.047*trough;
 	float shadow=1.-smoothstep(.65,1.23,length(vec2(dot(rel-vec2(.22,.10),heading)/2.05,dot(rel-vec2(.22,.10),vec2(-heading.y,heading.x))/.84)));
 	sea=mix(sea,vec3(.064,.31,.33),.46*shadow);
-	ALBEDO=sea;
+	ALBEDO=sea*mix(vec3(.25,.38,.57),vec3(1.),daylight)+vec3(.12,.05,.02)*dusk;
 }
