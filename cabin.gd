@@ -2,8 +2,8 @@ extends Node3D
 
 const ORIGIN := Vector3(400,100,400)
 const ENTRY := Vector3(.32,.04,1.60)
-const BED := Rect2(-2.15,-1.68,1.5,2.40)
-const TABLE := Rect2(.29,-1.83,1.10,.90)
+const BED := Rect2(-2.02,-1.56,1.26,2.14)
+const TABLE := Rect2(.395,-1.71,.89,.66)
 var ambience := Environment.new()
 
 func _ready() -> void:
@@ -38,7 +38,10 @@ func _ready() -> void:
 
 static func walkable(p: Vector3) -> bool:
 	var floor_point:=Vector2(p.x,p.z)
-	return Rect2(-2.15,-1.68,4.3,3.49).has_point(floor_point) and not BED.has_point(floor_point) and not TABLE.has_point(floor_point)
+	for rect:Rect2 in [BED,TABLE]:
+		var nearest:=floor_point.clamp(rect.position,rect.end)
+		if nearest.distance_squared_to(floor_point)<.29*.29: return false
+	return Rect2(-2.10,-1.58,4.20,3.36).has_point(floor_point)
 
 static func beside_bed(p: Vector3) -> bool:
 	return BED.grow(.8).has_point(Vector2(p.x,p.z))
