@@ -615,6 +615,14 @@ func update_camera(dt: float) -> void:
 	camera.look_at(frame+Vector3(0,1.63,-3.9))
 
 func _input(event: InputEvent) -> void:
+	if hud.title_open:
+		var enter:=event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_KP_ENTER]
+		var click:=event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and hud.play_button().has_point(hud.get_local_mouse_position())
+		if enter or click:
+			hud.title_open=false
+			hud.queue_redraw()
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_E:
@@ -787,29 +795,30 @@ func idle_prompt() -> void:
 		var p:=walker.position-Cabin.ORIGIN
 		if sleep_time>0: status("Sleeping until morning…","")
 		elif timer>0 and not note.is_empty(): status(note,"WASD to walk")
-		elif p.z>1.04: status("At the door","E to step outside   ·   WASD to walk")
-		elif Cabin.beside_bed(p): status("Rest by the lantern","E to sleep until morning")
-		else: status("Inside your shack","Walk to the bed to rest or the doorway to leave")
+		elif p.z>1.04: status("At the door","E  Leave")
+		elif Cabin.beside_bed(p): status("Rest by the lantern","E  Sleep")
+		else: status("Inside your shack","Bed  ·  Door")
 	elif timer>0 and not note.is_empty() and not note.begins_with("Holding "): status(note,"WASD to move   ·   J for your journal")
-	elif trading: status("At the fish market","1 sell catch   ·   2 bread   ·   3 water   ·   E leave")
+	elif trading: status("At the fish market","E  Leave")
 	elif near_skiff() and equipped() in range(8):
-		status("Holding "+SPECIES[equipped()],"Drag the fish from your hand or slot onto the cooler")
+		status("Holding "+SPECIES[equipped()],"Drag fish to cooler")
 	elif not walking and not deck.records.is_empty():
-		status("Loose catch on deck","Click a deck fish or press R to pick it up")
+		status("Loose catch on deck","R  Pick up fish")
 	elif walking:
-		if walker.position.distance_to(Harbor.dock(island))<2.7: status("Your skiff","E to board   ·   Walk inland with WASD")
-		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E to sell fish or buy supplies")
-		elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5: status("At your door","E to go inside")
-		else: status(Harbor.NAMES[island],"WASD to walk   ·   Cast beside the water")
+		if walker.position.distance_to(Harbor.dock(island))<2.7: status("Your skiff","E  Board")
+		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E  Trade")
+		elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5: status("At your door","E  Enter")
+		else: status(Harbor.NAMES[island],"Space  Cast")
 	else:
 		var near:=Harbor.nearest_dock(boat.position)
-		if boat.position.distance_to(Harbor.berth(near))<4.5: status(Harbor.NAMES[near],"E to tie up and step ashore   ·   Space to fish")
+		if boat.position.distance_to(Harbor.berth(near))<4.5: status(Harbor.NAMES[near],"E  Dock   ·   Space  Cast")
 		else:
 			var v:=Harbor.berth(0)-boat.position
 			var bearing:=["N","NE","E","SE","S","SW","W","NW"][posmod(roundi(atan2(v.x,-v.z)/(PI/4)),8)] as String
-			status("Open water","Space or click to cast   ·   Wharf %s, %d m" % [bearing,v.length()])
+			status("Open water","Space  Cast   ·   Wharf %s, %d m" % [bearing,v.length()])
 
 func _physics_process(dt: float) -> void:
+	if hud.title_open: return
 	if sleep_time>0: gait.set_shader_parameter("walking",false)
 	clock += dt
 	update_world(dt)
@@ -864,7 +873,7 @@ func _physics_process(dt: float) -> void:
 					note="Move closer to the shore"
 					timer=2
 		Phase.CAST:
-			status("Casting…","Watch where the float lands")
+			status("Casting…","Casting…")
 			var t := clampf((.56-timer)/.56,0,1)
 			if t==0: cast_from=actor().to_global(tip)
 			float_body.position = cast_from.lerp(cast_at,t)+Vector3.UP*sin(t*PI)*2.05
@@ -873,14 +882,14 @@ func _physics_process(dt: float) -> void:
 				sound(SPLASH,-6)
 				timer = randf_range(1.35,2.5)
 		Phase.WAIT:
-			status("Watch the float","Wait for the fish to pull it under")
+			status("Watch the float","Watch the float")
 			float_body.position.y = .025+.065*sin(clock*4)
 			if timer<=0:
 				phase = Phase.BITE
 				sound(NIBBLE,-9)
 				timer=3.5
 		Phase.BITE:
-			status("A bite!","Bite!  Click or press Space to hook")
+			status("A bite!","Bite!  Space or click")
 			float_body.position.y = -.09+.055*sin(clock*17)
 			if tap or holding:
 				phase=Phase.REEL
@@ -916,7 +925,7 @@ func _physics_process(dt: float) -> void:
 				float_body.hide()
 				line_mesh.hide()
 		Phase.LANDED:
-			status("Landed a "+SPECIES[target]+"!","%s   ·   On deck   ·   Click the fish or press R to pick it up" % Catalog.GRADES[Catalog.RANK[target]])
+			status("Landed a "+SPECIES[target]+"!","%s   ·   On deck   ·   R  Pick up" % Catalog.GRADES[Catalog.RANK[target]])
 			prize.position = actor().to_global(Vector3(.4,1.25+.18*sin(clock*3),.67))
 			prize.rotation.y = .4*sin(clock*2)
 			if timer<=0 or tap: finish("Catch recorded • R to pick up")

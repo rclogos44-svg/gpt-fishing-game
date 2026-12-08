@@ -4,6 +4,7 @@ var title_font := preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
 var sans := preload("res://assets/type/LiberationSans-Regular.ttf")
 const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
+var title_open:=true
 var selected:=0
 var slots: Array=[]
 var quantities: Array=[]
@@ -65,7 +66,17 @@ func fish_stamp(at: Vector2, s: float, color: Color) -> void:
 	draw_colored_polygon(pts,color)
 	draw_circle(at+Vector2(6,-1)*s,1.3*s,INK)
 
+func play_button() -> Rect2:
+	return Rect2(size*.5+Vector2(-80,20),Vector2(160,48))
+
 func _draw() -> void:
+	if title_open:
+		draw_rect(Rect2(Vector2.ZERO,size),Color("#143338b8"))
+		draw_string(title_font,Vector2(0,size.y*.5-10),"Bellwater Cove",HORIZONTAL_ALIGNMENT_CENTER,size.x,60,PAPER)
+		var play:=play_button()
+		panel(play,PAPER,8)
+		draw_string(sans,play.position+Vector2(0,31),"Play",HORIZONTAL_ALIGNMENT_CENTER,play.size.x,22,INK)
+		return
 	var navy := Color("#173b40ef")
 	panel(Rect2(20,18,255,64),navy,12)
 	draw_arc(Vector2(54,50),21,0,TAU,48,GOLD,1.5,true)
@@ -74,14 +85,14 @@ func _draw() -> void:
 		draw_line(Vector2(54,50)+u*17,Vector2(54,50)+u*20,GOLD,1,true)
 	draw_colored_polygon(PackedVector2Array([Vector2(61,35),Vector2(57,54),Vector2(49,48)]),GOLD)
 	draw_colored_polygon(PackedVector2Array([Vector2(47,65),Vector2(49,48),Vector2(57,54)]),PAPER)
-	ink("Bellwater Cove",Vector2(87,50),27,PAPER,title_font)
-	ink(time_text+"    ·    "+str(money)+" coins",Vector2(88,70),14,GOLD)
+	ink(time_text,Vector2(87,48),23,PAPER,title_font)
+	ink(str(money)+" coins",Vector2(88,68),14,GOLD)
 	var hint := detail if not detail.is_empty() else action
 	if detail.begins_with("WASD to move") or detail=="WASD to walk": hint=action
-	if reel.active: hint="Keep the fish inside the brass arc."
+	if reel.active: hint="Track the fish"
 	var hint_width:=231.0
 	var lines:=sans.get_multiline_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14).y
-	var info_height:=87.0+lines
+	var info_height:=84.0+lines
 	panel(Rect2(20,88,255,info_height),navy)
 	for i in 2:
 		var y:=110+i*23
@@ -89,7 +100,7 @@ func _draw() -> void:
 		panel(Rect2(91,y-9,84,6),Color("#47605f"),3)
 		panel(Rect2(91,y-9,84*(hunger if i==0 else thirst)/100.0,6),GOLD if i==0 else Color("#81c6d2"),3)
 		ink(("F  Eat ×%d" % food) if i==0 else ("G  Drink ×%d" % water),Vector2(184,y),14,PAPER)
-	ink("1–0  Equip    J  Journal    M  Chart",Vector2(33,156),13,Color("#b9cbbd"))
+	ink("WASD  Move     M  Map",Vector2(33,156),13,Color("#b9cbbd"))
 	draw_multiline_string(sans,Vector2(33,175),hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14,-1,PAPER)
 	journal_rect = Rect2(size.x-206,20,186,45)
 	panel(journal_rect,navy)
@@ -148,7 +159,6 @@ func draw_reel() -> void:
 	draw_arc(center,54,-PI/2,-PI/2+TAU*reel.progress,96,mint,4,true)
 	draw_texture_rect(portraits[reel.species],Rect2(center+Vector2(-36,-34),Vector2(72,36)),false)
 	centered("%d%%" % roundi(100*reel.progress),center,center.y+25,27,PAPER,title_font)
-	centered("REELED IN",center,center.y+39,11,Color("#bfd4c6"),sans)
 	# The marker follows the tangent of the fish's path and flips when it turns.
 	var marker:=center+Vector2.from_angle(reel.fish_angle)*radius
 	draw_circle(marker,15,INK,true,-1,true)
@@ -159,8 +169,8 @@ func draw_reel() -> void:
 	var nameplate:=Rect2(center+Vector2(-114,101),Vector2(228,66))
 	panel(nameplate,Color("#173b40f2"),9)
 	centered(NAMES[reel.species],center,center.y+123,20,PAPER,title_font)
-	centered("Space or mouse • hold clockwise",center,center.y+142,14,PAPER,sans)
-	centered("Release to turn back",center,center.y+159,13,Color("#bfd4c6"),sans)
+	centered("Hold Space or click  ↻",center,center.y+142,14,PAPER,sans)
+	centered("Release  ↺",center,center.y+159,13,Color("#bfd4c6"),sans)
 
 func slot_rect(i:int) -> Rect2:
 	var width:=minf(55,(size.x-36)/10.)
@@ -190,7 +200,7 @@ func draw_items() -> void:
 	var origin:=Vector2((size.x-690)*.5,(size.y-444)*.5)
 	panel(Rect2(origin,Vector2(690,444)),Color("#f6e8c9"),15)
 	ink("Catch journal",origin+Vector2(24,40),29,INK,title_font)
-	ink("J or Esc to close",origin+Vector2(459,36),14,INK)
+	ink("Esc  Close",origin+Vector2(459,36),14,INK)
 	var line:=Color("#cdbfa1")
 	draw_line(origin+Vector2(22,52),origin+Vector2(666,52),line,1)
 	ink("Species",origin+Vector2(30,78),15,INK)
@@ -211,9 +221,9 @@ func draw_items() -> void:
 	var desc:String=("%s   ·   %d coins" % [Catalog.GRADES[Catalog.RANK[selected]],Catalog.PRICE[selected]]) if selected<8 else ["Restores 45 hunger","Restores 50 thirst"][selected-8]
 	ink(desc,right+Vector2(4,218),16,INK)
 	ink("%d caught in this bay" % counts[selected],right+Vector2(4,250),16,INK)
-	ink("Select a species to inspect its model.",origin+Vector2(26,397),15,INK)
 
 func _input(event: InputEvent) -> void:
+	if title_open: return
 	if shop or reel.active: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
