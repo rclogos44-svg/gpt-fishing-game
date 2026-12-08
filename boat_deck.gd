@@ -12,6 +12,9 @@ var raid_time:=0.0
 var approach:=Vector3.ZERO
 var gull: Node3D
 var cooler: Node3D
+var lid: Node3D
+var opening:=false
+var close_delay:=0.0
 
 func setup(factory: Callable, bird: Node3D) -> void:
 	spawn_model=factory
@@ -19,6 +22,9 @@ func setup(factory: Callable, bird: Node3D) -> void:
 	cooler=spawn_model.call(preload("res://assets/cooler.glb"))
 	add_child(cooler)
 	cooler.position=Vector3(-.91,.225,-.42)
+	lid=spawn_model.call(preload("res://assets/cooler_lid.glb"))
+	cooler.add_child(lid)
+	lid.position=Vector3(0,.375,-.24)
 
 func slot(i: int) -> Vector3:
 	return Vector3(-.64+.29*(i%3),.29+.071*floori(i/6.0),.10+.27*(floori(i/3.0)%2))
@@ -63,23 +69,51 @@ func remove_slot(i: int) -> Node3D:
 	for j in range(i,models.size()): models[j].position=slot(j)
 	return item
 
-func pack_one(hold: Array, species := -1) -> void:
-	if records.is_empty(): return
-	var index:=0
-	if species>=0:
-		index=records.find_custom(func(item): return item.species==species)
-		if index<0: return
-	var id:=int(records[index].species)
-	hold[id]+=1
-	var item:=remove_slot(index)
-	if raid_target==item: raid_target=null
-	var tween:=item.create_tween()
-	tween.tween_property(item,"position",cooler.position+Vector3.UP*.66,.20)
-	tween.tween_property(item,"scale",Vector3.ONE*.01,.13)
-	tween.tween_callback(item.queue_free)
-	changed.emit("Packed "+Catalog.NAMES[id]+" in the cooler")
+func take_fish(index: int) -> int:
+	if index<0 or index>=models.size(): return -1
+	var species:=int(records[index].species)
+	var model:=remove_slot(index)
+	if raid_target==model: raid_target=null
+	model.queue_free()
+	return species
+
+func fish_under_pointer(camera:Camera3D, pointer:Vector2) -> int:
+	var nearest:=-1
+	var closest:=INF
+	for i in models.size():
+		var pos:=models[i].global_position
+		if camera.is_position_behind(pos): continue
+		var center:=camera.unproject_position(pos)
+		var radius:=maxf(14,camera.unproject_position(pos+camera.global_basis.x*.39).distance_to(center))
+		var distance:=center.distance_to(pointer)
+		if distance<=radius and distance<closest:
+			nearest=i
+			closest=distance
+	return nearest
+
+func cooler_target(camera:Camera3D) -> Rect2:
+	if camera.is_position_behind(cooler.global_position): return Rect2()
+	var rect:=Rect2(camera.unproject_position(cooler.global_position),Vector2.ZERO)
+	for x in [-.39,.39]:
+		for y in [.02,.42]:
+			for z in [-.25,.25]:
+				rect=rect.expand(camera.unproject_position(cooler.to_global(Vector3(x,y,z))))
+	return rect.grow(5)
+
+func settle_fish(id:int, start:Vector3) -> void:
+	close_delay=.65
+	var model:Node3D=spawn_model.call(Catalog.MODELS[id])
+	cooler.add_child(model)
+	model.scale=Vector3.ONE*.41
+	model.global_position=start
+	var tween:=model.create_tween()
+	tween.tween_property(model,"position",Vector3(0,.16,0),.24)
+	tween.parallel().tween_property(model,"rotation:x",PI/2,.24)
+	tween.tween_callback(model.queue_free)
 
 func advance(dt: float) -> void:
+	close_delay=maxf(0,close_delay-dt)
+	lid.rotation.x=move_toward(lid.rotation.x,-1.84 if opening or close_delay>0 else 0.0,dt*6)
 	for record in records: record.age+=dt
 	if not is_instance_valid(raid_target) and not is_instance_valid(carried):
 		if records.is_empty() or records[0].age<GULL_DELAY: return

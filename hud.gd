@@ -4,14 +4,13 @@ var title_font := preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
 var sans := preload("res://assets/type/LiberationSans-Regular.ttf")
 const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
-signal pack_requested(id: int)
-signal consume_requested(eat: bool)
-var inventory:=false
 var selected:=0
-var at_boat:=false
-var loose:=[0,0,0,0,0,0,0,0]
-var bag_rect:=Rect2()
-var action_rect:=Rect2()
+var slots: Array=[]
+var quantities: Array=[]
+var active_slot:=-1
+var drag_item:=-1
+var drop_target:=Rect2()
+var over_cooler:=false
 var rows: Array[Rect2]=[]
 var item_view:=preload("res://item_view.gd").new()
 var portraits: Array[Texture2D]=[]
@@ -49,7 +48,7 @@ func _ready() -> void:
 	for i in 10: rows.append(Rect2())
 
 func _process(dt:float) -> void:
-	item_view.preview((inventory or show_book) and not shop,selected,dt)
+	item_view.preview(show_book and not shop,selected,dt)
 
 func panel(rect: Rect2, color: Color, radius := 12) -> void:
 	var style := StyleBoxFlat.new()
@@ -85,18 +84,16 @@ func _draw() -> void:
 		panel(Rect2(91,y-9,84,6),Color("#47605f"),3)
 		panel(Rect2(91,y-9,84*(hunger if i==0 else thirst)/100.0,6),GOLD if i==0 else Color("#81c6d2"),3)
 		ink(("F  Eat ×%d" % food) if i==0 else ("G  Drink ×%d" % water),Vector2(184,y),14,PAPER)
-	ink("I  Inventory    J  Journal    M  Chart",Vector2(33,156),13,Color("#b9cbbd"))
+	ink("1–0  Equip    J  Journal    M  Chart",Vector2(33,156),13,Color("#b9cbbd"))
 	journal_rect = Rect2(size.x-206,20,186,45)
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
 	ink("Journal   %d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
-	bag_rect=Rect2(size.x-324,20,110,45)
-	panel(bag_rect,navy)
-	ink("Inventory",bag_rect.position+Vector2(21,29),16,PAPER)
+	draw_hotbar()
 	var w := maxf(350,sans.get_string_size(action,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x+114)
 	w = maxf(w,sans.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+105)
 	var h := 87.0 if tension<0 else 119.0
-	var card := Rect2((size.x-w)*.5,size.y-h-18,w,h)
+	var card := Rect2((size.x-w)*.5,size.y-h-83,w,h)
 	panel(card,navy,15)
 	var origin := card.position
 	draw_circle(origin+Vector2(39,40),22,Color("#315557"))
@@ -114,7 +111,7 @@ func _draw() -> void:
 			var portion:=tension if i==0 else stamina
 			var color:=Color("#ea8966") if i==0 and tension>.73 else GOLD if i==0 else Color("#87c3bf")
 			panel(Rect2(origin+Vector2(155,y-4),Vector2(length*portion,6)),color,3)
-	if (show_book or inventory) and not shop: draw_items()
+	if show_book and not shop: draw_items()
 	if shop:
 		var r:=Rect2((size.x-362)/2,92,362,232)
 		panel(r,Color("#f5e5bf"),12)
@@ -141,25 +138,46 @@ func _draw() -> void:
 		draw_circle(center+player_pos*1.85,5,Color("#ad5439"))
 		ink("●  You      •  Landing pier",base+Vector2(17,239),14,INK)
 
+func slot_rect(i:int) -> Rect2:
+	var width:=minf(55,(size.x-36)/10.)
+	return Rect2((size.x-10*width)*.5+i*width,size.y-67,width-3,50)
+
+func slot_at(pos:Vector2) -> int:
+	for i in 10:
+		if slot_rect(i).has_point(pos): return i
+	return -1
+
+func draw_hotbar() -> void:
+	for i in slots.size():
+		var r:=slot_rect(i)
+		panel(r,GOLD if i==active_slot else Color("#4d6662"),7)
+		panel(r.grow(-2),Color("#284d4b") if i==active_slot else Color("#193c3f"),5)
+		ink(str((i+1)%10),r.position+Vector2(5,13),11,GOLD)
+		var id:int=slots[i]
+		if id<0: continue
+		draw_texture_rect(portraits[id],Rect2(r.position+Vector2(3,10),Vector2(r.size.x-6,28)),false)
+		ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
+	if drag_item>=0:
+		if drop_target.has_area():
+			draw_rect(drop_target,GOLD if over_cooler else Color("#f9e4bd"),false,2)
+
+
 func draw_items() -> void:
 	var origin:=Vector2((size.x-690)*.5,(size.y-444)*.5)
 	panel(Rect2(origin,Vector2(690,444)),Color("#f6e8c9"),15)
-	ink("Boat inventory" if inventory else "Catch journal",origin+Vector2(24,40),29,INK,title_font)
-	ink("I / J to switch    ·    Esc to close",origin+Vector2(459,36),14,INK)
+	ink("Catch journal",origin+Vector2(24,40),29,INK,title_font)
+	ink("J or Esc to close",origin+Vector2(459,36),14,INK)
 	var line:=Color("#cdbfa1")
 	draw_line(origin+Vector2(22,52),origin+Vector2(666,52),line,1)
 	ink("Species",origin+Vector2(30,78),15,INK)
-	ink("Deck     Cooler" if inventory else "Caught",origin+Vector2(245,78),14,INK)
+	ink("Caught",origin+Vector2(245,78),14,INK)
 	for i in 8:
 		var r:=Rect2(origin+Vector2(20,86+i*32),Vector2(338,31))
 		rows[i]=r
 		if selected==i: panel(r,Color("#d7dec4"),5)
 		draw_texture_rect(portraits[i],Rect2(r.position+Vector2(4,1),Vector2(54,28)),false)
 		ink(NAMES[i],r.position+Vector2(63,21),16,INK)
-		if inventory:
-			ink(str(loose[i]),r.position+Vector2(237,21),15,INK)
-			ink(str(hold[i]),r.position+Vector2(296,21),15,INK)
-		else: ink(str(counts[i]),r.position+Vector2(247,21),15,INK)
+		ink(str(counts[i]),r.position+Vector2(247,21),15,INK)
 	draw_line(origin+Vector2(371,65),origin+Vector2(371,411),line,1)
 	var right:=origin+Vector2(387,90)
 	panel(Rect2(right,Vector2(280,160)),Color("#d8dfcc"),9)
@@ -168,34 +186,8 @@ func draw_items() -> void:
 	ink(name_text,right+Vector2(4,193),25,INK,title_font)
 	var desc:String=("%s   ·   %d coins" % [Catalog.GRADES[Catalog.RANK[selected]],Catalog.PRICE[selected]]) if selected<8 else ["Restores 45 hunger","Restores 50 thirst"][selected-8]
 	ink(desc,right+Vector2(4,218),16,INK)
-	action_rect=Rect2()
-	if inventory:
-		var enabled:bool=(at_boat and loose[selected]>0) if selected<8 else (food>0 if selected==8 else water>0)
-		var button_text:String=("Pack one in cooler" if at_boat else "Pack aboard your skiff") if selected<8 else ("Eat bread" if selected==8 else "Drink water")
-		var rect:=Rect2(right+Vector2(0,238),Vector2(278,38))
-		if enabled: action_rect=rect
-		panel(rect,INK if enabled else Color("#b9bba5"),7)
-		ink(button_text,rect.position+Vector2(16,25),16,PAPER if enabled else INK)
-		for i in 2:
-			var r:=Rect2(origin+Vector2(20+i*169,365),Vector2(160,53))
-			rows[8+i]=r
-			panel(r,Color("#d7dec4") if selected==8+i else Color("#ebdaba"),7)
-			draw_texture_rect(portraits[8+i],Rect2(r.position+Vector2(4,8),Vector2(64,36)),false)
-			ink(("Bread ×%d" % food) if i==0 else ("Water ×%d" % water),r.position+Vector2(70,32),15,INK)
-	else:
-		ink("%d caught in this bay" % counts[selected],right+Vector2(4,250),16,INK)
-		ink("Select a species to inspect its model.",origin+Vector2(26,397),15,INK)
-
-func open_panel(bag:bool) -> void:
-	if bag:
-		inventory=not inventory
-		show_book=false
-	else:
-		show_book=not show_book
-		inventory=false
-		selected=mini(7,selected)
-	chart=false
-	queue_redraw()
+	ink("%d caught in this bay" % counts[selected],right+Vector2(4,250),16,INK)
+	ink("Select a species to inspect its model.",origin+Vector2(26,397),15,INK)
 
 func _input(event: InputEvent) -> void:
 	if shop: return
@@ -203,23 +195,20 @@ func _input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_M:
 				chart=not chart
-				inventory=false
 				show_book=false
-			KEY_I: open_panel(true)
-			KEY_J: open_panel(false)
+			KEY_J:
+				show_book=not show_book
+				chart=false
 			KEY_ESCAPE:
-				inventory=false
 				chart=false
 				show_book=false
 		queue_redraw()
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
 		var p:=get_local_mouse_position()
-		if journal_rect.has_point(p): open_panel(false)
-		elif bag_rect.has_point(p): open_panel(true)
-		elif show_book or inventory:
-			for i in (10 if inventory else 8):
+		if journal_rect.has_point(p):
+			show_book=not show_book
+			chart=false
+		elif show_book:
+			for i in 8:
 				if rows[i].has_point(p): selected=i
-			if action_rect.has_point(p) and inventory:
-				if selected<8: pack_requested.emit(selected)
-				else: consume_requested.emit(selected==8)
-			queue_redraw()
+		queue_redraw()

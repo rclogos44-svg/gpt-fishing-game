@@ -54,6 +54,14 @@ var deck:=preload("res://boat_deck.gd").new()
 var companion:=Node3D.new()
 var cat_awake:Node3D
 var cat_asleep:Node3D
+var pocket: Array=[0,0,0,0,0,0,0,0]
+var slots: Array=[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
+var active_slot:=-1
+var held:Node3D
+var shown_item:=-1
+var press_item:=-1
+var press_at:=Vector2.ZERO
+var dragging:=false
 var eating_prop:Node3D
 var use_time:=0.0
 var eating:=false
@@ -274,10 +282,9 @@ func _ready() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
 	canvas.add_child(hud)
-	hud.pack_requested.connect(pack_catch)
-	hud.consume_requested.connect(supply)
 	logbook.load("user://journal.cfg")
 	for i in SPECIES.size():
+		pocket[i]=maxi(0,logbook.get_value("pocket",SPECIES[i],0))
 		counts[i] = logbook.get_value("catch",SPECIES[i],0)
 		hold[i] = logbook.get_value("hold",SPECIES[i],0)
 	deck.restore(logbook.get_value("harbor","loose_fish",[]))
@@ -297,6 +304,13 @@ func _ready() -> void:
 		if island==0 and logbook.get_value("harbor","indoors",false):
 			var location: Vector3=logbook.get_value("harbor","room_position",Cabin.ENTRY)
 			enter_home(location if Cabin.walkable(location) else Cabin.ENTRY)
+	var saved_slots:Array=logbook.get_value("harbor","slots",[])
+	if saved_slots.size()==10:
+		for i in 10:
+			var id:=int(saved_slots[i])
+			if id>=0 and id<10 and not slots.has(id): slots[i]=id
+	active_slot=clampi(logbook.get_value("harbor","equipped",-1),-1,9)
+	refresh_slots()
 	frame=actor().position
 	hud.counts = counts
 	hud.hold = hold
@@ -309,7 +323,8 @@ func save_game() -> void:
 	for i in counts.size():
 		logbook.set_value("catch",SPECIES[i],counts[i])
 		logbook.set_value("hold",SPECIES[i],hold[i])
-	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY}
+		logbook.set_value("pocket",SPECIES[i],pocket[i])
+	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY}
 	for key in state: logbook.set_value("harbor",key,state[key])
 	logbook.save("user://journal.cfg")
 
@@ -343,8 +358,7 @@ func update_world(dt: float) -> void:
 	hud.shop=trading
 	hud.shop_note=market_message
 	hud.cargo_value=cargo_value()
-	hud.loose=deck.summary()
-	hud.at_boat=not walking or (not inside and walker.position.distance_to(boat.position)<4.8)
+	refresh_slots()
 	hud.queue_redraw()
 
 func cargo_value() -> int:
@@ -352,9 +366,134 @@ func cargo_value() -> int:
 	for i in hold.size(): value+=hold[i]*Catalog.PRICE[i]
 	return value
 
-func pack_catch(id := -1) -> void:
-	if phase in [Phase.SAIL,Phase.LANDED] and (not walking or (not inside and walker.position.distance_to(boat.position)<4.8)):
-		deck.pack_one(hold,id)
+func refresh_slots() -> void:
+	var qty:=pocket.duplicate()
+	qty.append_array([food,bottles])
+	for i in slots.size():
+		var id:int=slots[i]
+		if id>=0 and qty[id]<=0:
+			slots[i]=-1
+			if active_slot==i: active_slot=-1
+	for id in qty.size():
+		if qty[id]>0 and not slots.has(id):
+			slots[slots.find(-1)]=id
+	hud.slots=slots
+	hud.quantities=qty
+	hud.active_slot=active_slot
+	hud.queue_redraw()
+
+func equipped() -> int:
+	return int(slots[active_slot]) if active_slot>=0 else -1
+
+func near_skiff() -> bool:
+	return not inside and (not walking or walker.position.distance_to(boat.position)<4.8)
+
+func handling() -> bool:
+	return phase in [Phase.SAIL,Phase.LANDED] and not trading and not hud.show_book and not hud.chart and sleep_time<=0 and use_time<=0
+
+func pickup(index:int) -> bool:
+	if not handling() or not near_skiff(): return false
+	var id:=deck.take_fish(index)
+	if id<0: return false
+	pocket[id]+=1
+	refresh_slots()
+	active_slot=slots.find(id)
+	refresh_slots()
+	note="Holding "+SPECIES[id]
+	if phase==Phase.SAIL: timer=1.5
+	save_game()
+	return true
+
+func sync_hand() -> void:
+	var id:=equipped()
+	var parent:Node3D=walker if walking else angler
+	var visible_item:=id>=0 and phase in [Phase.SAIL,Phase.LANDED] and sleep_time<=0 and use_time<=0
+	if visible_item:
+		if shown_item!=id or not is_instance_valid(held):
+			if is_instance_valid(held): held.queue_free()
+			var scene:PackedScene=FISH[id] if id<8 else preload("res://assets/bread.glb") if id==8 else preload("res://assets/water_flask.glb")
+			held=painted(scene)
+			parent.add_child(held)
+			shown_item=id
+		if held.get_parent()!=parent: held.reparent(parent,false)
+		held.scale=Vector3.ONE*(.71 if id<8 else 1.0)
+		held.position=Vector3(.05,1.06,.50)
+		held.rotation=Vector3(.10,-.16,.08) if id<8 else Vector3.ZERO
+		held.visible=true
+		if dragging:
+			var depth:=-camera.to_local(deck.cooler.to_global(Vector3(0,.55,0))).z
+			held.global_position=camera.project_position(get_viewport().get_mouse_position(),maxf(.5,depth))
+	elif is_instance_valid(held): held.hide()
+	if visible_item or inside or use_time>0:
+		rod.hide()
+		line_mesh.hide()
+	else: rod.show()
+
+func cancel_drag() -> void:
+	press_item=-1
+	dragging=false
+	deck.opening=false
+	hud.drag_item=-1
+	hud.drop_target=Rect2()
+	hud.queue_redraw()
+
+func drop_fish(pos:Vector2) -> bool:
+	var id:=press_item
+	var valid:bool=dragging and handling() and near_skiff() and id>=0 and id<8 and pocket[id]>0 and deck.cooler_target(camera).has_point(pos)
+	cancel_drag()
+	if not valid: return false
+	var lip:=deck.cooler.to_global(Vector3(0,.55,0))
+	var landing:=camera.project_position(pos,maxf(.5,-camera.to_local(lip).z))
+	pocket[id]-=1
+	hold[id]+=1
+	deck.settle_fish(id,landing)
+	refresh_slots()
+	deck_changed("Placed "+SPECIES[id]+" in the cooler")
+	return true
+
+func drag_motion(pos:Vector2) -> void:
+	if press_item<0: return
+	if not handling() or not near_skiff() or equipped()!=press_item:
+		cancel_drag()
+		return
+	if not dragging and pos.distance_to(press_at)<5: return
+	dragging=true
+	deck.opening=true
+	hud.drag_item=press_item
+	var rect:=deck.cooler_target(camera)
+	hud.drop_target=hud.get_global_transform_with_canvas().affine_inverse()*rect
+	hud.over_cooler=rect.has_point(pos)
+	hud.queue_redraw()
+
+func handle_pointer(event:InputEventMouseButton) -> bool:
+	if event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
+		if press_item>=0:
+			drop_fish(event.position)
+			return true
+		return false
+	if not event.pressed or not handling(): return false
+	var id:=equipped()
+	if event.button_index==MOUSE_BUTTON_RIGHT and id>=8:
+		supply(id==8)
+		return true
+	if event.button_index!=MOUSE_BUTTON_LEFT: return false
+	var slot:=hud.slot_at(hud.get_local_mouse_position())
+	if slot>=0:
+		active_slot=slot
+		id=equipped()
+		refresh_slots()
+		if id>=0 and id<8 and near_skiff():
+			press_item=id
+			press_at=event.position
+		return true
+	if not near_skiff(): return false
+	if id>=0 and id<8 and is_instance_valid(held) and camera.unproject_position(held.global_position).distance_to(event.position)<23:
+		press_item=id
+		press_at=event.position
+		return true
+	var index:=deck.fish_under_pointer(camera,event.position)
+	if index>=0: return pickup(index)
+	return false
 
 func deck_changed(message: String) -> void:
 	note=message
@@ -370,9 +509,15 @@ func supply(eat: bool) -> void:
 	elif not eat and bottles>0 and thirst<99:
 		bottles-=1
 		thirst=minf(100,thirst+50)
-	else: return
+	else:
+		note=("Out of bread" if food==0 else "Already full") if eat else ("Out of water" if bottles==0 else "Already hydrated")
+		timer=1.5
+		return
 	eating=eat
-	use_time=1.45
+	hud.show_book=false
+	hud.chart=false
+	cancel_drag()
+	use_time=2.35
 	meal_actor=walker if walking else angler
 	eating_prop=painted(preload("res://assets/bread.glb") if eat else preload("res://assets/water_flask.glb"))
 	meal_actor.add_child(eating_prop)
@@ -475,18 +620,28 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_E:
-				if not hud.inventory and not hud.show_book: interact()
-			KEY_C: pack_catch()
+				if not hud.show_book and not dragging: interact()
+			KEY_R: pickup(0)
 			KEY_F: supply(true)
 			KEY_G: supply(false)
-			KEY_1,KEY_2,KEY_3: trade(event.keycode-KEY_1+1)
+			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9:
+				if trading:
+					if event.keycode in [KEY_1,KEY_2,KEY_3]: trade(event.keycode-KEY_1+1)
+				elif not hud.show_book:
+					cancel_drag()
+					active_slot=posmod(event.keycode-KEY_1,10)
+					refresh_slots()
 			KEY_Q:
 				if phase==Phase.REEL: drag=(drag+1)%3
 			KEY_ESCAPE:
+				cancel_drag()
 				trading=false
 				ui_tick=0
+	if event is InputEventMouseMotion:
+		drag_motion(event.position)
+	if event is InputEventMouseButton and handle_pointer(event): return
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.inventory and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(hud.get_local_mouse_position()) and not hud.bag_rect.has_point(hud.get_local_mouse_position()):
+		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(hud.get_local_mouse_position()) and hud.slot_at(hud.get_local_mouse_position())<0:
 			var at: Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(event.position),camera.project_ray_normal(event.position))
 			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at):
 				aim_point=at
@@ -521,19 +676,30 @@ func animate_routines(dt: float) -> void:
 	cat_awake.visible=not curled
 	if use_time>0:
 		use_time=maxf(0,use_time-dt)
-		var t:=1.45-use_time
-		var lift:=smoothstep(0,.4,t)*smoothstep(0,.38,use_time)
-		var bite:=.035*sin(t*15) if eating else 0.0
-		eating_prop.position=Vector3(.045,1.04+.39*lift+bite*lift,.47-.14*lift)
-		eating_prop.rotation.x=(-.45 if eating else -1.27)*lift
+		var t:=2.35-use_time
+		var reach:=smoothstep(0,.48,t)*smoothstep(0,.46,use_time)
+		var chew:=(.5+.5*cos((t-.55)*TAU/.64)) if eating else 1.
+		var lift:=reach*(.75+.25*chew)
 		var mat:=gait if walking else seated_paint
 		mat.set_shader_parameter("meal_lift",lift)
+		mat.set_shader_parameter("sip",0.0 if eating else reach)
+		if eating:
+			eating_prop.position=Vector3(.04,1.05+.34*lift,.47-.20*lift)
+			eating_prop.scale=Vector3(1.-.38*smoothstep(.63,.74,t)-.25*smoothstep(1.27,1.39,t),1.,1.)
+			eating_prop.rotation.z=-.20*reach
+		else:
+			var angle:=1.90*reach
+			eating_prop.rotation.x=-angle
+			var mouth:=Vector3(.04,1.43,.30)
+			var neck:=Vector3(0,.41,0).rotated(Vector3.RIGHT,-angle)
+			eating_prop.position=Vector3(.045,.98,.46).lerp(mouth-neck,reach)
 		rod.hide()
 		line_mesh.hide()
 		if use_time<=0:
 			eating_prop.queue_free()
 			rod.visible=not inside
 			mat.set_shader_parameter("meal_lift",0)
+			mat.set_shader_parameter("sip",0)
 
 func update_wildlife() -> void:
 	for i in swimmers.size():
@@ -570,12 +736,13 @@ func finish(message: String) -> void:
 	prize = null
 
 func movement() -> Vector2:
-	if hud.inventory or hud.show_book: return Vector2.ZERO
+	if hud.show_book or dragging: return Vector2.ZERO
 	var axis := Input.get_vector("ui_left","ui_right","ui_up","ui_down")
 	axis += Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W)))
 	return axis.limit_length()
 
 func navigate(dt: float) -> void:
+	if dragging: return
 	var axis := movement()
 	var cruise := axis.length()*(.82 if minf(hunger,thirst)<12 else 1.0)
 	speed = move_toward(speed,cruise,dt*(1.7 if axis.length()>0 else 1.2))
@@ -616,17 +783,21 @@ func cast_spot() -> Variant:
 	return null
 
 func idle_prompt() -> void:
-	if inside:
+	if use_time>0:
+		status("Eating bread" if eating else "Drinking water","")
+	elif inside:
 		var p:=walker.position-Cabin.ORIGIN
 		if sleep_time>0: status("Sleeping until morning…","")
 		elif timer>0 and not note.is_empty(): status(note,"WASD to walk")
 		elif p.z>1.04: status("At the door","E to step outside   ·   WASD to walk")
 		elif Cabin.beside_bed(p): status("Rest by the lantern","E to sleep until morning")
 		else: status("Inside your shack","Walk to the bed to rest or the doorway to leave")
-	elif timer>0 and not note.is_empty(): status(note,"WASD to move   ·   J for your journal")
+	elif timer>0 and not note.is_empty() and not note.begins_with("Holding "): status(note,"WASD to move   ·   J for your journal")
 	elif trading: status("At the fish market","1 sell catch   ·   2 bread   ·   3 water   ·   E leave")
+	elif near_skiff() and equipped() in range(8):
+		status("Holding "+SPECIES[equipped()],"Drag the fish from your hand or slot onto the cooler")
 	elif not walking and not deck.records.is_empty():
-		status("Loose catch on deck","C to pack a fish   ·   I inventory   ·   E at a pier")
+		status("Loose catch on deck","Click a deck fish or press R to pick it up")
 	elif walking:
 		if walker.position.distance_to(Harbor.dock(island))<2.7: status("Your skiff","E to board   ·   Walk inland with WASD")
 		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E to sell fish or buy supplies")
@@ -676,7 +847,7 @@ func _physics_process(dt: float) -> void:
 			if walking: walk(dt)
 			else: navigate(dt)
 			idle_prompt()
-			if tap and not trading and not inside and use_time<=0 and not hud.inventory:
+			if tap and not trading and not inside and use_time<=0 and not dragging and not hud.show_book and not hud.chart:
 				var point: Variant=cast_spot()
 				if point!=null:
 					phase=Phase.CAST
@@ -768,15 +939,17 @@ func _physics_process(dt: float) -> void:
 				float_body.hide()
 				line_mesh.hide()
 		Phase.LANDED:
-			status("Landed a "+SPECIES[target]+"!","%s   ·   On deck   ·   C packs it in the cooler" % Catalog.GRADES[Catalog.RANK[target]])
+			status("Landed a "+SPECIES[target]+"!","%s   ·   On deck   ·   Click the fish or press R to pick it up" % Catalog.GRADES[Catalog.RANK[target]])
 			prize.position = actor().to_global(Vector3(.4,1.25+.18*sin(clock*3),.67))
 			prize.rotation.y = .4*sin(clock*2)
-			if timer<=0 or tap: finish("Catch recorded • C to pack")
+			if timer<=0 or tap: finish("Catch recorded • R to pick up")
 	if phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL]:
 		draw_cord(line_mesh,actor().to_global(tip),float_body.position+Vector3.UP*.17,Vector3.DOWN*(.03 if phase==Phase.REEL else .24),.010)
 	elif phase==Phase.SAIL and not inside and use_time<=0:
 		line_mesh.show()
 		draw_cord(line_mesh,actor().to_global(tip),actor().to_global(tip+Vector3(.02,-.46,.02)),Vector3.RIGHT*.018,.009)
+	sync_hand()
+	if dragging: drag_motion(get_viewport().get_mouse_position())
 	tide.set_shader_parameter("boat_xz",Vector2(boat.position.x,boat.position.z))
 	tide.set_shader_parameter("heading",Vector2(cos(boat.rotation.y),-sin(boat.rotation.y)))
 	tide.set_shader_parameter("speed",speed)
