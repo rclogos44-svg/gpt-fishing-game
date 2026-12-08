@@ -21,6 +21,7 @@ var look_pending := false
 var look_distance := 0.0
 var camera_distance := 1.0
 var tide := ShaderMaterial.new()
+var seabed := ShaderMaterial.new()
 var hud := HUD.new()
 var float_body := Node3D.new()
 var rod: MeshInstance3D
@@ -91,6 +92,9 @@ const SPLASH = preload("res://assets/audio/splash.wav")
 const NIBBLE = preload("res://assets/audio/bite.wav")
 const CLICK = preload("res://assets/audio/reel.wav")
 const CHIME = preload("res://assets/audio/land.wav")
+# Outdoors the camera sees far enough to keep the sea floor under the water until the horizon haze covers it.
+const OUTDOOR_FAR := 800.0
+const INDOOR_FAR := 185.0
 
 func sound(sample: AudioStream, volume: float) -> void:
 	audio.stream = sample
@@ -158,6 +162,7 @@ func painted(scene: PackedScene, swimming := false) -> Node3D:
 func _ready() -> void:
 	add_child(audio)
 	add_child(cabin)
+	cabin.hide()
 	var coast := painted(LAND)
 	add_child(coast)
 	coast.scale = Harbor.SCALE
@@ -166,10 +171,11 @@ func _ready() -> void:
 	mirrored.scale = Harbor.SCALE*Vector3(1,-1,1)
 	for child in mirrored.find_children("*","MeshInstance3D",true,false):
 		child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The water lets this floor show through; it must reach past every far sight line or the sea seams where it ends.
 	var floor_mesh := PlaneMesh.new()
-	floor_mesh.size = Vector2(340,340)
-	mesh_node(self,floor_mesh,paint("347780")).position.y = -18
-	paint("347780").shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	floor_mesh.size = Vector2(2000,2000)
+	seabed.shader = preload("res://assets/seabed.gdshader")
+	mesh_node(self,floor_mesh,seabed).position.y = -18
 	var ocean := PlaneMesh.new()
 	ocean.size = Vector2(320,320)
 	ocean.subdivide_width = 120
@@ -196,7 +202,7 @@ func _ready() -> void:
 	outdoor_environment=env
 	camera.environment = env
 	camera.fov = 46
-	camera.far = 185
+	camera.far = OUTDOOR_FAR
 	add_child(boat)
 	boat.add_child(painted(SKIFF))
 	boat.add_child(angler)
@@ -343,7 +349,7 @@ func update_world(dt: float) -> void:
 	ui_tick=.20
 	var daylight := smoothstep(-.28,.27,sin((day_minutes-360)*TAU/1440))
 	var dusk := (1.0-absf(2.0*daylight-1.0))
-	for mat in [sky_mat,tide,gait,seated_paint,mat_cache["boat_paint"],mat_cache["fish_paint"]]:
+	for mat in [sky_mat,tide,seabed,gait,seated_paint,mat_cache["boat_paint"],mat_cache["fish_paint"]]:
 		mat.set_shader_parameter("daylight",daylight)
 		mat.set_shader_parameter("dusk",dusk)
 	for lamp in lamps: lamp.visible=daylight<.48
@@ -567,6 +573,8 @@ func enter_home(local_feet: Vector3) -> void:
 	line_mesh.hide()
 	camera.environment=cabin.ambience
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.far=INDOOR_FAR
+	cabin.show()
 	camera.size=5.45
 	camera.position=Cabin.ORIGIN+Vector3(2.1,4.55,6.60)
 	camera.look_at(Cabin.ORIGIN+Vector3(0,.74,0))
@@ -580,6 +588,8 @@ func leave_home() -> void:
 	rod.show()
 	camera.environment=outdoor_environment
 	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	camera.far=OUTDOOR_FAR
+	cabin.hide()
 	frame=walker.position
 	update_camera(1.0)
 

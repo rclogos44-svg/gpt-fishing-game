@@ -6,6 +6,7 @@ uniform vec2 heading;
 uniform float speed;
 uniform vec2 float_xz;
 uniform float float_active;
+#include "res://assets/horizon.gdshaderinc"
 varying vec2 p;
 float hash(vec2 a){return fract(sin(dot(a,vec2(127.1,311.7)))*43758.5453);}
 float noise2(vec2 a){
@@ -13,11 +14,12 @@ float noise2(vec2 a){
 	f=f*f*(3.-2.*f);
 	return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
 }
-uniform float daylight = 1.;
-uniform float dusk = 0.;
 void vertex(){p=(MODEL_MATRIX*vec4(VERTEX,1.)).xz; VERTEX.y=.028*sin(p.x*.85+p.y*.76+TIME*.95)+.018*sin(p.y*1.18-TIME*1.28);}
 void fragment(){
 	float t=mod(TIME,900.);
+	float far_view=distance(p,CAMERA_POSITION_WORLD.xz);
+	// Glints and ripples shrink below a pixel far out and only shimmer, so they settle before the haze.
+	float calm=1.-smoothstep(22.,64.,far_view);
 	vec2 q=p+vec2(.35*sin(p.y*.48+t*.38),.12*sin(p.x*1.2+t*.68));
 	float swell=noise2(q*.24+vec2(.04*t,0.));
 	float longwave=noise2(q*vec2(.57,3.7)-vec2(.14*t,.33*t));
@@ -29,13 +31,13 @@ void fragment(){
 	sea=mix(sea,vec3(.42,.83,.72),shallows*.78);
 	float sky=1.-smoothstep(-36.,-5.,p.y);
 	sea=mix(sea,vec3(.54,.73,.74),sky*.67);
-	vec3 below=texture(scene,clamp(SCREEN_UV+vec2(longwave-.5,small-.5)*vec2(.016,.004),vec2(.001),vec2(.999))).rgb;
+	vec3 below=texture(scene,clamp(SCREEN_UV+vec2(longwave-.5,small-.5)*vec2(.016,.004)*calm,vec2(.001),vec2(.999))).rgb;
 	float school=min(distance(p,vec2(-17,3)),min(distance(p,vec2(-8,-14)),distance(p,vec2(18,-15))));
 	school=min(school,min(min(distance(p,vec2(32,6)),distance(p,vec2(-44,17))),min(distance(p,vec2(4,36)),min(distance(p,vec2(52,-25)),distance(p,vec2(-45,-38))))));
 	sea=mix(below,sea,mix(.44,.78,smoothstep(1.5,3.4,school))+.035*small);
 	float crest=smoothstep(.694,.717,longwave*.79+small*.21)*(1.-smoothstep(.72,.81,longwave*.79+small*.21));
 	float glint=smoothstep(.69,.82,small)*smoothstep(.42,.72,longwave);
-	sea+=vec3(.28,.27,.20)*(crest*.66+glint*.57);
+	sea+=vec3(.28,.27,.20)*(crest*.66+glint*.57)*calm;
 	float beach=1.-smoothstep(.025,.15,abs(fract((d+.17*sin(t+p.x)+swell*.7)*1.22-t*.25)-.50));
 	sea=mix(sea,vec3(.83,.90,.77),beach*(1.-smoothstep(-.2,1.35,d))*.8);
 	vec2 rel=p-boat_xz;
@@ -52,13 +54,9 @@ void fragment(){
 	ripple+=float_active*(1.-smoothstep(.016,.079,abs(fract(fd*1.9-t*.83)-.5)))*(1.-smoothstep(.22,1.05,fd));
 	sea=mix(sea,vec3(.80,.94,.84),clamp(ripple*.60,0.,.83));
 	float trough=sin(q.y*2.16+q.x*.52+t*.83+longwave*2.3);
-	sea*=1.+.047*trough;
+	sea*=1.+.047*trough*calm;
 	float shadow=1.-smoothstep(.65,1.23,length(vec2(dot(rel-vec2(.22,.10),heading)/2.05,dot(rel-vec2(.22,.10),vec2(-heading.y,heading.x))/.84)));
 	sea=mix(sea,vec3(.064,.31,.33),.46*shadow);
 	vec3 near_water=sea*mix(vec3(.25,.38,.57),vec3(1.),daylight)+vec3(.12,.05,.02)*dusk;
-	// Match the sky at zero elevation, including its sunset and nighttime tint.
-	vec3 day_horizon=mix(vec3(.91,.88,.74),vec3(.50,.77,.84),smoothstep(-.04,.28,0.));
-	vec3 horizon=mix(vec3(.125,.195,.29),day_horizon,daylight)+vec3(.23,.074,.012)*dusk;
-	float haze=smoothstep(32.,91.,distance(p,CAMERA_POSITION_WORLD.xz));
-	ALBEDO=mix(near_water,horizon,haze);
+	ALBEDO=mix(near_water,horizon_color(),horizon_haze(far_view));
 }
