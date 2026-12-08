@@ -1,9 +1,18 @@
 shader_type spatial;
 render_mode cull_disabled,unshaded;
 uniform bool swimming = false;
+uniform bool walking = false;
 varying vec3 world_normal;
 varying vec3 surface_pos;
+uniform float daylight = 1.;
+uniform float dusk = 0.;
 void vertex(){
+	if(walking){
+		float leg=1.-smoothstep(.12,.74,VERTEX.y);
+		float step_phase=sin(TIME*9.+(VERTEX.x>0.?0.:3.14159));
+		VERTEX.z+=leg*step_phase*.23;
+		VERTEX.y+=leg*max(0.,step_phase)*.080;
+	}
 	if(swimming){
 		float tail=1.-smoothstep(-.95,.15,VERTEX.x);
 		VERTEX.z+=tail*tail*.15*sin(TIME*7.+MODEL_MATRIX[3].x+VERTEX.x*2.);
@@ -18,5 +27,5 @@ void fragment(){
 	vec3 shade=mix(vec3(.68,.72,.79),vec3(1.04,1.01,.93),smoothstep(-.33,.89,sun));
 	float stroke=sin(surface_pos.y*32.+1.8*sin(surface_pos.x*4.)+surface_pos.z*4.);
 	float grain=smoothstep(.87,.99,stroke)*.025;
-	ALBEDO=max(pigment,vec3(.025))*shade*(1.+grain);
+	ALBEDO=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.36,.49,.67),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
 }

@@ -119,6 +119,7 @@ def skiff():
         m.limb((x,.73,0),(x,.70,.39),.16,.14,'334d5b')
         m.limb((x,.68,.41),(x,.35,.46),.135,.1,'38576a')
         m.egg((x,.31,.51),(.13,.105,.22),'503b35')
+    legs_end=len(m.pos)
     m.stack(0,.73,0,[(0,.3,.22),(.15,.34,.24),(.45,.31,.21),(.52,.21,.17)],['d78336','efaa43','f4bc55'])
     m.limb((-.18,1.22,.12),(-.13,.83,.22),.04,.035,'394e54')
     m.limb((.18,1.22,.12),(.14,.83,.22),.04,.035,'394e54')
@@ -138,11 +139,21 @@ def skiff():
     m.egg((-.21,1.46,.05),(.068,.09,.06),'b37857')
     m.egg((.21,1.46,.05),(.068,.09,.06),'b37857')
     m.save('angler')
+    m.pos=m.pos[legs_end:]; m.col=m.col[legs_end:]; m.norm=m.norm[legs_end:]
+    for x in [-.16,.16]:
+        m.limb((x,.77,0),(x,.38,.025),.142,.11,'334d5b')
+        m.limb((x,.40,.025),(x,.105,0),.125,.09,'416475')
+        m.egg((x,.095,.065),(.109,.09,.17),'513e34')
+    m.save('walker')
+    m.box((0,.74,.23),(.48,.60,.03),'52877f')
+    m.box((0,.77,.255),(.29,.135,.025),'c8c09a')
+    m.stack(0,1.75,0,[(0,.29,.27),(.16,.23,.22)],['436c67'],12)
+    m.save('fishmonger')
 
 def fish(index):
     m=Model()
-    back,side,belly,fin=[('527b88','9dc9c0','e6dcb5','cf985d'),('8a4a50','d98655','f8ce8b','ad5550'),('355951','799c67','d0bd78','c99048')][index]
-    height=[.23,.36,.33][index]
+    back,side,belly,fin=[('527b88','9dc9c0','e6dcb5','cf985d'),('8a4a50','d98655','f8ce8b','ad5550'),('355951','799c67','d0bd78','c99048'),('355e76','73adab','e3e1c0','608caa'),('754c47','db916d','e8cc9d','bb6a54'),('2b5465','63a8ac','dccb99','ac975e'),('4d4777','aaa2d0','c4dce7','8b7db4'),('936227','f1bd53','f8df9d','d58239')][index]
+    height=[.23,.36,.33,.20,.31,.32,.22,.39][index]
     rings=[]
     for x,r in [(-.72,.12),(-.47,.56),(-.1,1),(.25,.90),(.49,.55),(.62,.13)]:
         rings.append([(x,height*r*cos(i*pi/5),.19*r*sin(i*pi/5)) for i in range(10)])
@@ -160,11 +171,18 @@ def fish(index):
         for j in range(4):
             x=-.32+j*.15
             m.egg((x,.075,s*(.153+.023*sin(j))),(.027,.052,.021),fin,6)
-    m.save(['sprat','wrasse','bass'][index])
+    length=[1,1,1,1.26,1.07,1.34,1.56,1.11][index]
+    if index==3:
+        for j in range(5):
+            m.limb((-.32+j*.15,.16,.08),(-.38+j*.15,.03,.18),.022,.01,back,5)
+    if index in [5,6,7]:
+        finshape([(-.38,.12,0),(-.39,height*1.80,0),(-.01,height*1.12,0)])
+    m.pos=[(x*length,y,z) for x,y,z in m.pos]
+    m.save(['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sunscale'][index])
 
 if __name__=='__main__':
     skiff()
-    for i in range(3): fish(i)
+    for i in range(8): fish(i)
 
 def shoreline():
     m=Model()
@@ -230,8 +248,6 @@ def shoreline():
     for j in [1.5,3.35]:
         m.box((x,y+j,z+.74-(j-1.5)*.08),(.26,.38,.07),'45636c')
     cottage(8.45,y,-12.9,1.4,'f2d9ad','9c5748')
-    for j in range(23):
-        m.box((-12,.58,-6.4+j*.29),(1.42,.12,.27),rng.choice(['b18a62','c09a70','caa279']))
     for j in range(4):
         for side in [-1,1]:
             zz=-6.45+j*2.08
@@ -271,6 +287,43 @@ def shoreline():
         m.egg((x,y+h+.25,z),(.8,.85,.72),canopy,9)
     for j in range(6):
         cottage(-18+j*3.4,.35,-32.8+.72*sin(j),1.4+.3*sin(j),['e9cfaa','ced5ba'][j%2],['a65f4c','657d84'][j%2])
+    isle(17,6,4.9,4.1,1.15)
+    for xx,zz,hh in [(15.6,4.8,3.5),(17.3,4.6,4.2),(18.5,5,2.9),(19,6.6,2.2),(14.9,6,2.1)]:
+        pine(xx,1.25,zz,hh)
+    # Piers follow the same graded approaches used by the foot controller.
+    for xx,zz,rz,deck in [(-12,-9,4.9,1.55),(10,-13,4.8,2.85),(17,6,4.1,1.25)]:
+        end=0 if xx==-12 else zz+rz+2.1
+        start=zz+rz*.47
+        num=math.ceil((end-start)/.22)
+        for j in range(num+1):
+            z0=start+(end-start)*j/num
+            f=max(0,min(1,(zz+rz*1.30-z0)/(rz*.43)))
+            crown=max(0,min(1,(z0-zz-rz*.48)/(rz*.34)))
+            y=.64+(deck+.12*crown-.64)*f
+            m.box((xx,y-.038,z0),(1.28,.075,(end-start)/num+.008),['bc9168','caa179','b78e69'][j%3])
+            if j%7==0:
+                for side in [-1,1]:
+                    m.limb((xx+side*.6,-.15,z0),(xx+side*.6,y+.21,z0),.063,.052,'7b604b')
+    for dest in [(-14.1,-6.68),(-10.90,-7.05)]:
+        for j in range(1,7):
+            f=j/6
+            xx=-12+(dest[0]+12)*f; zz=-6.48+(dest[1]+6.48)*f
+            m.egg((xx,1.55,zz),(.21,.056,.13),'d6c59b',7)
+    # Merchant's striped awning, counter, fish crates and bottles.
+    for j in range(7):
+        xx=-14.95+j*.28
+        m.box((xx,2.64,-7.55),(.29,.09,.88),['5c9489','f0d9ae'][j%2])
+        m.box((xx,2.54,-7.1),(.29,.17,.045),['5c9489','f0d9ae'][j%2])
+    for xx in [-15,-13.2]:
+        m.limb((xx,1.52,-7.13),(xx,2.65,-7.13),.035,.035,'89674c')
+    m.box((-14.05,1.79,-7.15),(1.80,.43,.38),'956848')
+    m.box((-14.05,2.02,-7.15),(1.92,.07,.47),'dbb282')
+    for j in range(7):
+        xx=-14.76+j*.22
+        m.egg((xx,2.11,-7.11),(.085,.067,.14),'e3b467' if j<4 else '70a598')
+    m.box((-10.83,1.68,-7.38),(.7,.25,.23),'996643')
+    for j in range(5):
+        m.egg((-11.11+j*.135,1.9,-7.38),(.09,.12,.09),'cf7967')
     # Layered headlands close the bay across the horizon.
     for row,(zz,hh,palette) in enumerate([(-86,11,['acc0c4','b5c7c8']),(-63,8,['9bb09c','adbd9e']),(-42,5,['83946d','79946e'])]):
         pts=[]
