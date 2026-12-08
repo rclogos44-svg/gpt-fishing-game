@@ -55,5 +55,10 @@ void fragment(){
 	sea*=1.+.047*trough;
 	float shadow=1.-smoothstep(.65,1.23,length(vec2(dot(rel-vec2(.22,.10),heading)/2.05,dot(rel-vec2(.22,.10),vec2(-heading.y,heading.x))/.84)));
 	sea=mix(sea,vec3(.064,.31,.33),.46*shadow);
-	ALBEDO=sea*mix(vec3(.25,.38,.57),vec3(1.),daylight)+vec3(.12,.05,.02)*dusk;
+	vec3 near_water=sea*mix(vec3(.25,.38,.57),vec3(1.),daylight)+vec3(.12,.05,.02)*dusk;
+	// Match the sky at zero elevation, including its sunset and nighttime tint.
+	vec3 day_horizon=mix(vec3(.91,.88,.74),vec3(.50,.77,.84),smoothstep(-.04,.28,0.));
+	vec3 horizon=mix(vec3(.125,.195,.29),day_horizon,daylight)+vec3(.23,.074,.012)*dusk;
+	float haze=smoothstep(32.,91.,distance(p,CAMERA_POSITION_WORLD.xz));
+	ALBEDO=mix(near_water,horizon,haze);
 }

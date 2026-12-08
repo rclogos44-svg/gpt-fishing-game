@@ -353,6 +353,7 @@ func update_world(dt: float) -> void:
 	if inside: gait.set_shader_parameter("daylight",1.0)
 	hud.time_text="%02d:%02d" % [int(day_minutes)/60,int(day_minutes)%60]
 	hud.money=money
+	hud.can_consume=phase==Phase.SAIL and sleep_time<=0 and use_time<=0
 	hud.hunger=hunger
 	hud.thirst=thirst
 	hud.food=food
