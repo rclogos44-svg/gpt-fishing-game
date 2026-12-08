@@ -48,6 +48,10 @@ var aimed := false
 var aim_point := Vector3.ZERO
 var labels: Array[Label3D] = []
 var sunlight := DirectionalLight3D.new()
+const Cabin = preload("res://cabin.gd")
+var cabin := Cabin.new()
+var inside := false
+var outdoor_environment: Environment
 var sky_mat := ShaderMaterial.new()
 var gait := ShaderMaterial.new()
 var lamps: Array[MeshInstance3D] = []
@@ -134,6 +138,7 @@ func painted(scene: PackedScene, swimming := false) -> Node3D:
 
 func _ready() -> void:
 	add_child(audio)
+	add_child(cabin)
 	var coast := painted(LAND)
 	add_child(coast)
 	coast.scale = Harbor.SCALE
@@ -169,6 +174,7 @@ func _ready() -> void:
 	env.ambient_light_color = Color("#e0ebf3")
 	env.ambient_light_energy = .75
 	add_child(camera)
+	outdoor_environment=env
 	camera.environment = env
 	camera.fov = 46
 	camera.far = 185
@@ -189,8 +195,16 @@ func _ready() -> void:
 	add_child(vendor)
 	vendor.position = Vector3(-35.0,2.95,-18.55)
 	vendor.scale = Vector3.ONE*.76
-	signpost("DALE’S FISH MARKET",Harbor.MARKET+Vector3(0,2.55,-1.1))
-	signpost("YOUR COTTAGE",Harbor.HOME+Vector3(0,2.25,-1.15))
+	# The lettering sits on the front face of the hanging plank.
+	var lettering:=Label3D.new()
+	lettering.text="MERCHANT"
+	lettering.font=preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
+	lettering.font_size=90
+	lettering.pixel_size=.0082
+	lettering.outline_size=0
+	lettering.modulate=Color("#ffe2a0")
+	lettering.position=Vector3(-14.05*2.5,3.109*1.9,-6.979*2.5)
+	add_child(lettering)
 	for i in Harbor.CENTERS.size():
 		signpost(Harbor.NAMES[i],Harbor.dock(i)+Vector3(0,1.55,-1))
 	# Fixed harbor lamps remain visible across the water after dusk.
@@ -254,6 +268,9 @@ func _ready() -> void:
 	var feet: Vector3=logbook.get_value("harbor","feet",Harbor.dock(island))
 	if logbook.get_value("harbor","ashore",false) and Harbor.ground(feet,island)>=0:
 		set_ashore(true,feet)
+		if island==0 and logbook.get_value("harbor","indoors",false):
+			var location: Vector3=logbook.get_value("harbor","room_position",Cabin.ENTRY)
+			enter_home(location if Cabin.walkable(location) else Cabin.ENTRY)
 	frame=actor().position
 	hud.counts = counts
 	hud.hold = hold
@@ -280,7 +297,7 @@ func save_game() -> void:
 	for i in counts.size():
 		logbook.set_value("catch",SPECIES[i],counts[i])
 		logbook.set_value("hold",SPECIES[i],hold[i])
-	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":walker.position}
+	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":walker.position-Cabin.ORIGIN if inside else Cabin.ENTRY}
 	for key in state: logbook.set_value("harbor",key,state[key])
 	logbook.save("user://journal.cfg")
 
@@ -302,12 +319,13 @@ func update_world(dt: float) -> void:
 		mat.set_shader_parameter("dusk",dusk)
 	for lamp in lamps: lamp.visible=daylight<.48
 	sunlight.light_energy=.15+.85*daylight
-	camera.environment.ambient_light_energy=.34+.41*daylight
+	outdoor_environment.ambient_light_energy=.34+.41*daylight
 	for label in labels:
 		var distance:=actor().position.distance_to(label.position)
 		label.visible=distance<25 and distance>2.7 and not trading
 		label.pixel_size=clampf(distance*.00065,.004,.013)
-	hud.player_pos=Vector2(actor().position.x,actor().position.z)
+	hud.player_pos=Vector2(Harbor.HOME.x,Harbor.HOME.z) if inside else Vector2(actor().position.x,actor().position.z)
+	if inside: gait.set_shader_parameter("daylight",1.0)
 	hud.time_text="%02d:%02d" % [int(day_minutes)/60,int(day_minutes)%60]
 	hud.money=money
 	hud.hunger=hunger
@@ -365,9 +383,42 @@ func set_ashore(value: bool, feet: Vector3) -> void:
 	speed=0
 	trading=false
 
+func enter_home(local_feet: Vector3) -> void:
+	inside=true
+	note=""
+	walker.position=Cabin.ORIGIN+local_feet
+	walker.rotation.y=PI
+	rod.hide()
+	line_mesh.hide()
+	camera.environment=cabin.ambience
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.size=5.45
+	camera.position=Cabin.ORIGIN+Vector3(2.1,4.55,6.60)
+	camera.look_at(Cabin.ORIGIN+Vector3(0,.74,0))
+	gait.set_shader_parameter("daylight",1.0)
+
+func leave_home() -> void:
+	inside=false
+	note=""
+	walker.position=Harbor.HOME
+	walker.rotation.y=0
+	rod.show()
+	camera.environment=outdoor_environment
+	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	frame=walker.position
+	update_camera(1.0)
+
 func interact() -> void:
 	if phase!=Phase.SAIL: return
-	if trading:
+	if inside:
+		var local_feet:=walker.position-Cabin.ORIGIN
+		if local_feet.z>1.04:
+			leave_home()
+		elif Cabin.beside_bed(local_feet):
+			day_minutes=420
+			note="Rested until morning"
+			timer=2.5
+	elif trading:
 		trading=false
 	elif not walking:
 		island=Harbor.nearest_dock(boat.position)
@@ -382,13 +433,12 @@ func interact() -> void:
 		hud.show_book=false
 		market_message="Fresh bread and spring water."
 	elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5:
-		day_minutes=420
-		note="Rested until morning"
-		timer=2.5
+		enter_home(Cabin.ENTRY)
 	ui_tick=0
 	save_game()
 
 func update_camera(dt: float) -> void:
+	if inside: return
 	frame = frame.lerp(actor().position,1-exp(-dt*4.0))
 	var offset := (Vector3(0,6.1,7.7) if walking else Vector3(0,5.7,10.5))*camera_distance
 	camera.position = frame+offset
@@ -407,7 +457,7 @@ func _input(event: InputEvent) -> void:
 				trading=false
 				ui_tick=0
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not hud.journal_rect.has_point(hud.get_local_mouse_position()):
+		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.journal_rect.has_point(hud.get_local_mouse_position()):
 			var at: Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(event.position),camera.project_ray_normal(event.position))
 			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at):
 				aim_point=at
@@ -473,9 +523,13 @@ func walk(dt: float) -> void:
 	var axis := movement()
 	if axis.length()<.05: return
 	gait.set_shader_parameter("walking",true)
+	if inside: axis=axis.rotated(-atan2(2.1,6.60))
 	var step := axis*dt*(2.45 if minf(hunger,thirst)<12 else 3.30)
 	for delta in [Vector3(step.x,0,0),Vector3(0,0,step.y)]:
 		var p: Vector3=walker.position+delta
+		if inside:
+			if Cabin.walkable(p-Cabin.ORIGIN): walker.position=p
+			continue
 		var y := Harbor.ground(p,island)
 		if y>=0: walker.position=Vector3(p.x,y,p.z)
 	walker.rotation.y=lerp_angle(walker.rotation.y,atan2(axis.x,axis.y),1-exp(-dt*10))
@@ -494,12 +548,18 @@ func cast_spot() -> Variant:
 	return null
 
 func idle_prompt() -> void:
-	if timer>0 and not note.is_empty(): status(note,"WASD to move   ·   J for your journal")
+	if inside:
+		var p:=walker.position-Cabin.ORIGIN
+		if timer>0 and not note.is_empty(): status(note,"WASD to walk")
+		elif p.z>1.04: status("At the door","E to step outside   ·   WASD to walk")
+		elif Cabin.beside_bed(p): status("Rest by the lantern","E to sleep until morning")
+		else: status("Inside your shack","Walk to the bed to rest or the doorway to leave")
+	elif timer>0 and not note.is_empty(): status(note,"WASD to move   ·   J for your journal")
 	elif trading: status("At the fish market","1 sell catch   ·   2 bread   ·   3 water   ·   E leave")
 	elif walking:
 		if walker.position.distance_to(Harbor.dock(island))<2.7: status("Your skiff","E to board   ·   Walk inland with WASD")
 		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E to sell fish or buy supplies")
-		elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5: status("Your cottage","E to rest until morning")
+		elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5: status("At your door","E to go inside")
 		else: status(Harbor.NAMES[island],"WASD to walk   ·   Cast beside the water")
 	else:
 		var near:=Harbor.nearest_dock(boat.position)
@@ -535,7 +595,7 @@ func _physics_process(dt: float) -> void:
 			if walking: walk(dt)
 			else: navigate(dt)
 			idle_prompt()
-			if tap and not trading:
+			if tap and not trading and not inside:
 				var point: Variant=cast_spot()
 				if point!=null:
 					phase=Phase.CAST
@@ -632,7 +692,7 @@ func _physics_process(dt: float) -> void:
 			if timer<=0 or tap: finish("Catch recorded")
 	if phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL]:
 		draw_cord(line_mesh,actor().to_global(tip),float_body.position+Vector3.UP*.17,Vector3.DOWN*(.03 if phase==Phase.REEL else .24),.010)
-	elif phase==Phase.SAIL:
+	elif phase==Phase.SAIL and not inside:
 		line_mesh.show()
 		draw_cord(line_mesh,actor().to_global(tip),actor().to_global(tip+Vector3(.02,-.46,.02)),Vector3.RIGHT*.018,.009)
 	tide.set_shader_parameter("boat_xz",Vector2(boat.position.x,boat.position.z))

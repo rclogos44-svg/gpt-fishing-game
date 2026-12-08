@@ -1,0 +1,44 @@
+extends Node3D
+
+const ORIGIN := Vector3(400,100,400)
+const ENTRY := Vector3(.32,.04,1.60)
+const BED := Rect2(-2.15,-1.68,1.5,2.40)
+const TABLE := Rect2(.29,-1.83,1.10,.90)
+var ambience := Environment.new()
+
+func _ready() -> void:
+	position=ORIGIN
+	var room: Node3D=preload("res://assets/fishers_room.glb").instantiate()
+	add_child(room)
+	var wood := StandardMaterial3D.new()
+	wood.vertex_color_use_as_albedo=true
+	wood.cull_mode=BaseMaterial3D.CULL_DISABLED
+	for part in room.find_children("*","MeshInstance3D",true,false):
+		part.material_override=wood
+		part.layers=2
+	ambience.background_mode=Environment.BG_COLOR
+	ambience.background_color=Color("#233638")
+	ambience.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	ambience.ambient_light_color=Color("#fff0d2")
+	ambience.ambient_light_energy=.95
+	var lantern:=OmniLight3D.new()
+	add_child(lantern)
+	lantern.position=Vector3(.79,1.09,-1.33)
+	lantern.light_color=Color("#ffb863")
+	lantern.light_energy=2.1
+	lantern.omni_range=5.8
+	lantern.light_cull_mask=2
+	var window:=OmniLight3D.new()
+	add_child(window)
+	window.position=Vector3(-.9,2.3,-.9)
+	window.light_color=Color("#dde8e1")
+	window.light_energy=.72
+	window.omni_range=5.2
+	window.light_cull_mask=2
+
+static func walkable(p: Vector3) -> bool:
+	var floor_point:=Vector2(p.x,p.z)
+	return Rect2(-2.15,-1.68,4.3,3.49).has_point(floor_point) and not BED.has_point(floor_point) and not TABLE.has_point(floor_point)
+
+static func beside_bed(p: Vector3) -> bool:
+	return BED.grow(.8).has_point(Vector2(p.x,p.z))
