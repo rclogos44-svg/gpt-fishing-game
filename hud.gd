@@ -31,9 +31,8 @@ var chart:=false
 var player_pos:=Vector2.ZERO
 var action := ""
 var detail := ""
-var tension := -1.0
-var progress := 0.0
-var stamina := 1.0
+const Reel = preload("res://circle_reel.gd")
+var reel: Reel
 var show_book := false
 var journal_rect := Rect2()
 const NAMES = Catalog.NAMES
@@ -90,10 +89,10 @@ func _draw() -> void:
 	ink(str(money)+" coins",Vector2(88,68),14,GOLD)
 	var hint := detail if not detail.is_empty() else action
 	if detail.begins_with("WASD to move") or detail=="WASD to walk": hint=action
-	if tension>=0: hint=action+"  ·  "+detail
+	if reel.active: hint="Track the fish"
 	var hint_width:=231.0
 	var lines:=sans.get_multiline_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14).y
-	var info_height:=84.0+lines+(27.0 if tension>=0 else 0.0)
+	var info_height:=84.0+lines
 	panel(Rect2(20,88,255,info_height),navy)
 	for i in 2:
 		var y:=110+i*23
@@ -101,18 +100,14 @@ func _draw() -> void:
 		panel(Rect2(91,y-9,84,6),Color("#47605f"),3)
 		panel(Rect2(91,y-9,84*(hunger if i==0 else thirst)/100.0,6),GOLD if i==0 else Color("#81c6d2"),3)
 		ink(("F  Eat ×%d" % food) if i==0 else ("G  Drink ×%d" % water),Vector2(184,y),14,PAPER)
-	ink("WASD  Move     M  Map",Vector2(33,156),13,Color("#b9cbbd"))
+	ink("WASD Move   ·   Right-drag Look   ·   M Map",Vector2(33,156),13,Color("#b9cbbd"))
 	draw_multiline_string(sans,Vector2(33,175),hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14,-1,PAPER)
-	if tension>=0:
-		var y:=88+info_height-11
-		ink("Tension",Vector2(33,y),13,PAPER)
-		panel(Rect2(90,y-8,162,5),Color("#466566"),3)
-		panel(Rect2(90,y-8,162*tension,5),Color("#ea8966") if tension>.73 else GOLD,3)
 	journal_rect = Rect2(size.x-206,20,186,45)
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
 	ink("Journal   %d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
 	draw_hotbar()
+	if reel.active: draw_reel()
 	if show_book and not shop: draw_items()
 	if shop:
 		var r:=Rect2((size.x-362)/2,92,362,232)
@@ -139,6 +134,43 @@ func _draw() -> void:
 			draw_circle(center+Vector2(pier.x,pier.z)*1.85,3.4,INK)
 		draw_circle(center+player_pos*1.85,5,Color("#ad5439"))
 		ink("●  You      •  Landing pier",base+Vector2(17,239),14,INK)
+
+func centered(label:String, center:Vector2, baseline:float, px:int, color:Color, font:Font) -> void:
+	var width:=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
+	ink(label,Vector2(center.x-width*.5,baseline),px,color,font)
+
+func draw_reel() -> void:
+	var center:=Vector2(size.x-138,clampf(size.y*.63,198,size.y-194))
+	var brass:=Color("#bf9259")
+	var mint:=Color("#acf4d5")
+	var track:=Color("#2d5355")
+	var radius:=75.0
+	draw_circle(center,94,Color("#203b3df5"),true,-1,true)
+	draw_arc(center,93,0,TAU,112,brass,1.5,true)
+	draw_arc(center,radius,0,TAU,128,track,14,true)
+	var first:=reel.arc_angle-reel.half_width
+	var last:=reel.arc_angle+reel.half_width
+	draw_arc(center,radius,first,last,44,GOLD,13,true)
+	draw_arc(center,radius,first+.016,last-.016,44,Color("#4e9789"),8,true)
+	for a in [first,last]:
+		var u:=Vector2.from_angle(a)
+		draw_line(center+u*(radius-10),center+u*(radius+10),PAPER,3,true)
+	draw_arc(center,54,0,TAU,96,track,3,true)
+	draw_arc(center,54,-PI/2,-PI/2+TAU*reel.progress,96,mint,4,true)
+	draw_texture_rect(portraits[reel.species],Rect2(center+Vector2(-36,-34),Vector2(72,36)),false)
+	centered("%d%%" % roundi(100*reel.progress),center,center.y+25,27,PAPER,title_font)
+	# The marker follows the tangent of the fish's path and flips when it turns.
+	var marker:=center+Vector2.from_angle(reel.fish_angle)*radius
+	draw_circle(marker,15,INK,true,-1,true)
+	draw_circle(marker,13.5,mint if reel.on_target else Color("#f5c3a1"),true,-1,true)
+	draw_set_transform(marker,reel.fish_angle+(PI/2 if reel.fish_clockwise else -PI/2),Vector2.ONE)
+	fish_stamp(Vector2.ZERO,.64,INK)
+	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+	var nameplate:=Rect2(center+Vector2(-114,101),Vector2(228,66))
+	panel(nameplate,Color("#173b40f2"),9)
+	centered(NAMES[reel.species],center,center.y+123,20,PAPER,title_font)
+	centered("Hold Space or click  ↻",center,center.y+142,14,PAPER,sans)
+	centered("Release  ↺",center,center.y+159,13,Color("#bfd4c6"),sans)
 
 func slot_rect(i:int) -> Rect2:
 	var width:=minf(55,(size.x-36)/10.)
@@ -192,7 +224,7 @@ func draw_items() -> void:
 
 func _input(event: InputEvent) -> void:
 	if title_open: return
-	if shop: return
+	if shop or reel.active: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_M:
