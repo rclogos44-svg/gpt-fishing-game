@@ -77,7 +77,13 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([Vector2(47,65),Vector2(49,48),Vector2(57,54)]),PAPER)
 	ink("Bellwater Cove",Vector2(87,50),27,PAPER,title_font)
 	ink(time_text+"    ·    "+str(money)+" coins",Vector2(88,70),14,GOLD)
-	panel(Rect2(20,88,255,81),navy)
+	var hint := detail if not detail.is_empty() else action
+	if detail.begins_with("WASD to move") or detail=="WASD to walk": hint=action
+	if tension>=0: hint=action+"  ·  "+detail
+	var hint_width:=231.0
+	var lines:=sans.get_multiline_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14).y
+	var info_height:=87.0+lines+(27.0 if tension>=0 else 0.0)
+	panel(Rect2(20,88,255,info_height),navy)
 	for i in 2:
 		var y:=110+i*23
 		ink("Hunger" if i==0 else "Thirst",Vector2(33,y),14,PAPER)
@@ -85,32 +91,17 @@ func _draw() -> void:
 		panel(Rect2(91,y-9,84*(hunger if i==0 else thirst)/100.0,6),GOLD if i==0 else Color("#81c6d2"),3)
 		ink(("F  Eat ×%d" % food) if i==0 else ("G  Drink ×%d" % water),Vector2(184,y),14,PAPER)
 	ink("1–0  Equip    J  Journal    M  Chart",Vector2(33,156),13,Color("#b9cbbd"))
+	draw_multiline_string(sans,Vector2(33,175),hint,HORIZONTAL_ALIGNMENT_LEFT,hint_width,14,-1,PAPER)
+	if tension>=0:
+		var y:=88+info_height-11
+		ink("Tension",Vector2(33,y),13,PAPER)
+		panel(Rect2(90,y-8,162,5),Color("#466566"),3)
+		panel(Rect2(90,y-8,162*tension,5),Color("#ea8966") if tension>.73 else GOLD,3)
 	journal_rect = Rect2(size.x-206,20,186,45)
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
 	ink("Journal   %d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
 	draw_hotbar()
-	var w := maxf(350,sans.get_string_size(action,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x+114)
-	w = maxf(w,sans.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+105)
-	var h := 87.0 if tension<0 else 119.0
-	var card := Rect2((size.x-w)*.5,size.y-h-83,w,h)
-	panel(card,navy,15)
-	var origin := card.position
-	draw_circle(origin+Vector2(39,40),22,Color("#315557"))
-	draw_line(origin+Vector2(38,22),origin+Vector2(41,38),GOLD,2,true)
-	draw_circle(origin+Vector2(41,40),6,Color("#e48762"))
-	draw_arc(origin+Vector2(40,44),9,.17*PI,.84*PI,16,PAPER,2,true)
-	ink(action,origin+Vector2(76,35),20,PAPER,title_font)
-	ink(detail,origin+Vector2(76,60),14,Color("#cbd9c9"))
-	if tension>=0:
-		for i in 2:
-			var y:=77+i*19
-			ink("Tension" if i==0 else "Fish stamina",origin+Vector2(76,y+3),12,PAPER)
-			var length:=w-188
-			panel(Rect2(origin+Vector2(155,y-4),Vector2(length,6)),Color("#466566"),3)
-			var portion:=tension if i==0 else stamina
-			var color:=Color("#ea8966") if i==0 and tension>.73 else GOLD if i==0 else Color("#87c3bf")
-			panel(Rect2(origin+Vector2(155,y-4),Vector2(length*portion,6)),color,3)
 	if show_book and not shop: draw_items()
 	if shop:
 		var r:=Rect2((size.x-362)/2,92,362,232)
