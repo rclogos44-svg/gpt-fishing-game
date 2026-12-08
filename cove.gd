@@ -618,8 +618,8 @@ func update_camera(dt: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	if hud.title_open:
-		var enter:=event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_KP_ENTER]
-		var click:=event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and hud.play_button().has_point(hud.get_local_mouse_position())
+		var enter:bool=event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_KP_ENTER]
+		var click:bool=event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and hud.play_button().has_point(hud.get_local_mouse_position())
 		if enter or click:
 			hud.title_open=false
 			hud.queue_redraw()
