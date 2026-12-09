@@ -9,3 +9,13 @@ rebuild galaxy.html, and push.
 ## Playtest
 `tools/playtest/run.sh [out_dir]` renders fixed views (day, dusk, night, low and high camera, islands,
 journal, cabin) to PNGs and prints only problems plus PASS or FAIL. It needs Godot 4.7 (set `GODOT`) and xvfb.
+
+## Every update: push to main and publish
+(owner, 2026-12-09) After every update, once the playtest passes, push it to main and publish it to the site
+(https://rclogos44-svg.github.io/gpt-fishing-game/) without asking.
+1. Merge the work into main and push main.
+2. Export the pack with the Godot build that matches the site's `index.wasm` (4.7.2):
+   `godot --headless --path . --export-pack "Web" bellwater-<main commit>.pck`.
+3. On the gh-pages branch, add that pack (keep the old ones), point `mainPack` and its `fileSizes` entry
+   in `index.html`'s `GODOT_CONFIG` at it, commit and push gh-pages.
+4. Load the published page once to check that it starts.
