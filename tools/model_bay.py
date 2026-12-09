@@ -539,6 +539,9 @@ def shoreline():
     for i in range(64):
         pine(rng.uniform(-56,55),-.12,rng.uniform(-39,-33),rng.uniform(1.2,3.5))
     m.save('bellwater_headlands')
+    # Rim shrubs and bushes can land on a pier ramp or a path; take those back out (see clear_walkways.py).
+    import sys; sys.path.insert(0,str(Path(__file__).resolve().parent))
+    import clear_walkways; clear_walkways.main()
     (OUT/'coast_walk.json').write_text(json.dumps({'faces':ground_faces,'obstacles':blockers},separators=(',',':')))
 
 if __name__=='__main__': shoreline()

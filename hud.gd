@@ -17,7 +17,7 @@ var over_cooler:=false
 var rows: Array[Rect2]=[]
 var item_view:=preload("res://item_view.gd").new()
 var portraits: Array[Texture2D]=[]
-const ITEMS=["sprat","wrasse","bass","mackerel","bream","grouper","moonfin","sunscale","bread","water_flask"]
+const ITEMS=["sprat","wrasse","bass","mackerel","bream","grouper","moonfin","sunscale","bread","water_flask","rod","cooler"]
 var counts := [0,0,0,0,0,0,0,0]
 var hold := [0,0,0,0,0,0,0,0]
 var hunger:=90.0
@@ -186,7 +186,8 @@ func draw_hotbar() -> void:
 		var id:int=slots[i]
 		if id<0: continue
 		draw_texture_rect(portraits[id],Rect2(r.position+Vector2(3,10),Vector2(r.size.x-6,28)),false)
-		ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
+		# The rod and the cooler are single tools, so they show no count.
+		if id<10: ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
 	if can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [8,9]:
 		var tip:=slot_rect(active_slot).get_center()-Vector2(36,55)
 		panel(Rect2(tip,Vector2(72,24)),INK,6)

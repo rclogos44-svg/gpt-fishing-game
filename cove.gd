@@ -7,6 +7,11 @@ const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
 const HUD = preload("res://hud.gd")
 const FISH = Catalog.MODELS
+# Hotbar items after the eight fish, the bread (8) and the water (9).
+const ROD := 10
+const COOLER := 11
+# The cooler rides on the skiff, goes with you ashore, and is set down beside you when the rod comes out.
+enum Stow { BOAT, CARRIED, GROUND }
 const SPECIES = Catalog.NAMES
 const SHOALS = [Vector3(-17,0,3),Vector3(-8,0,-14),Vector3(18,0,-15),Vector3(32,0,6),Vector3(-44,0,17),Vector3(4,0,36),Vector3(52,0,-25),Vector3(-45,0,-38)]
 enum Phase { SAIL, CAST, WAIT, BITE, REEL, LANDED }
@@ -42,6 +47,9 @@ var counts := [0,0,0,0,0,0,0,0]
 var hold := [0,0,0,0,0,0,0,0]
 var walker := Node3D.new()
 var walking := false
+var cooler_place := Stow.BOAT
+# A fish landed from the shore, waiting to be put in your hand when the landing finishes.
+var shore_catch := -1
 var island := 0
 var trading := false
 var money := 12
@@ -341,7 +349,7 @@ func _ready() -> void:
 	if saved_slots.size()==10:
 		for i in 10:
 			var id:=int(saved_slots[i])
-			if id>=0 and id<10 and not slots.has(id): slots[i]=id
+			if id>=0 and id<=COOLER and not slots.has(id) and item_counts()[id]>0: slots[i]=id
 	active_slot=clampi(logbook.get_value("harbor","equipped",-1),-1,9)
 	refresh_slots()
 	frame=actor().position
@@ -401,20 +409,29 @@ func cargo_value() -> int:
 	return value
 
 func refresh_slots() -> void:
-	var qty:=pocket.duplicate()
-	qty.append_array([food,bottles])
+	var qty:=item_counts()
 	for i in slots.size():
 		var id:int=slots[i]
 		if id>=0 and qty[id]<=0:
 			slots[i]=-1
 			if active_slot==i: active_slot=-1
-	for id in qty.size():
-		if qty[id]>0 and not slots.has(id):
+	# The rod and the cooler always find room first.
+	for id in [ROD,COOLER,8,9,0,1,2,3,4,5,6,7]:
+		if qty[id]>0 and not slots.has(id) and slots.has(-1):
 			slots[slots.find(-1)]=id
 	hud.slots=slots
 	hud.quantities=qty
 	hud.active_slot=active_slot
 	hud.queue_redraw()
+
+func item_counts() -> Array:
+	var qty:=pocket.duplicate()
+	qty.append_array([food,bottles,1,int(cooler_place==Stow.CARRIED)])
+	return qty
+
+# A new kind of fish needs a free slot, and one more stays free for the cooler while it rides on the skiff.
+func room_for(id:int) -> bool:
+	return slots.has(id) or slots.count(-1)>=(1 if cooler_place==Stow.CARRIED else 2)
 
 func equipped() -> int:
 	return int(slots[active_slot]) if active_slot>=0 else -1
@@ -422,11 +439,20 @@ func equipped() -> int:
 func near_skiff() -> bool:
 	return not inside and (not walking or walker.position.distance_to(boat.position)<4.8)
 
+func near_cooler() -> bool:
+	if inside: return false
+	if cooler_place==Stow.BOAT: return not walking
+	if cooler_place==Stow.GROUND: return walking and walker.position.distance_to(deck.cooler.global_position)<4.8
+	return false
+
 func handling() -> bool:
 	return phase in [Phase.SAIL,Phase.LANDED] and not trading and not hud.show_book and not hud.chart and sleep_time<=0 and use_time<=0
 
 func pickup(index:int) -> bool:
 	if not handling() or not near_skiff(): return false
+	if index<0 or index>=deck.records.size() or not room_for(int(deck.records[index].species)):
+		note="Your hands are full"
+		return false
 	var id:=deck.take_fish(index)
 	if id<0: return false
 	pocket[id]+=1
@@ -441,7 +467,8 @@ func pickup(index:int) -> bool:
 func sync_hand() -> void:
 	var id:=equipped()
 	var parent:Node3D=walker if walking else angler
-	var visible_item:=id>=0 and phase in [Phase.SAIL,Phase.LANDED] and sleep_time<=0 and use_time<=0
+	var free_hands:=phase in [Phase.SAIL,Phase.LANDED] and sleep_time<=0 and use_time<=0
+	var visible_item:=id>=0 and id<ROD and free_hands
 	if visible_item:
 		if shown_item!=id or not is_instance_valid(held):
 			if is_instance_valid(held): held.queue_free()
@@ -458,10 +485,67 @@ func sync_hand() -> void:
 			var depth:=-camera.to_local(deck.cooler.to_global(Vector3(0,.55,0))).z
 			held.global_position=camera.project_position(pointer_position(),maxf(.5,depth))
 	elif is_instance_valid(held): held.hide()
-	if visible_item or inside or use_time>0:
-		rod.hide()
-		line_mesh.hide()
-	else: rod.show()
+	# The rod is out only while it is in hand, and through a cast until the fish is landed or lost.
+	var rod_out:=not inside and use_time<=0 and sleep_time<=0 and (id==ROD or phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL])
+	rod.visible=rod_out
+	if not rod_out: line_mesh.hide()
+	sync_cooler(id==COOLER and free_hands)
+
+func sync_cooler(in_hand: bool) -> void:
+	if cooler_place!=Stow.CARRIED: return
+	if walking and not inside and equipped()==ROD:
+		set_cooler_down()
+		return
+	var cooler:=deck.cooler
+	if cooler.get_parent()!=walker: cooler.reparent(walker,false)
+	# Carried in front in both hands, at its real size whatever the walker's scale.
+	cooler.scale=Vector3.ONE/walker.scale.x
+	cooler.position=Vector3(0,.60,.78)
+	cooler.rotation=Vector3.ZERO
+	cooler.visible=in_hand
+
+# Set down beside you on level ground, sunk a little into the higher side rather than left hanging over the lower one.
+func set_cooler_down() -> void:
+	var facing:=walker.rotation.y
+	var forward:=Vector3(sin(facing),0,cos(facing))
+	var side:=Vector3(forward.z,0,-forward.x)
+	var spot:=walker.position
+	for offset in [side*.85-forward*.2,-side*.85-forward*.2,-forward*.9,forward*.9]:
+		var p:Vector3=walker.position+offset
+		var lowest:=INF
+		var highest:=-INF
+		for corner in [Vector3(-.36,0,-.25),Vector3(.36,0,-.25),Vector3(-.36,0,.26),Vector3(.36,0,.26),Vector3.ZERO]:
+			var y:=Harbor.ground(p+corner.rotated(Vector3.UP,facing),island)
+			lowest=minf(lowest,y if y>=0 else -INF)
+			highest=maxf(highest,y)
+		if lowest>=0 and highest-lowest<.14 and absf(lowest-walker.position.y)<.45:
+			spot=Vector3(p.x,lowest,p.z)
+			break
+	var cooler:=deck.cooler
+	cooler.reparent(self,false)
+	cooler.scale=Vector3.ONE
+	cooler.rotation=Vector3(0,facing,0)
+	cooler.global_position=spot
+	cooler.visible=true
+	cooler_place=Stow.GROUND
+	refresh_slots()
+
+func pick_up_cooler() -> void:
+	cooler_place=Stow.CARRIED
+	refresh_slots()
+	active_slot=slots.find(COOLER)
+	refresh_slots()
+	sync_hand()
+
+func stow_cooler() -> void:
+	var cooler:=deck.cooler
+	cooler.reparent(deck,false)
+	cooler.scale=Vector3.ONE
+	cooler.position=deck.COOLER_SPOT
+	cooler.rotation=Vector3.ZERO
+	cooler.visible=true
+	cooler_place=Stow.BOAT
+	refresh_slots()
 
 func cancel_drag() -> void:
 	press_item=-1
@@ -473,7 +557,7 @@ func cancel_drag() -> void:
 
 func drop_fish(pos:Vector2) -> bool:
 	var id:=press_item
-	var valid:bool=dragging and handling() and near_skiff() and id>=0 and id<8 and pocket[id]>0 and deck.cooler_target(camera).has_point(pos)
+	var valid:bool=dragging and handling() and near_cooler() and id>=0 and id<8 and pocket[id]>0 and deck.cooler_target(camera).has_point(pos)
 	cancel_drag()
 	if not valid: return false
 	var lip:=deck.cooler.to_global(Vector3(0,.55,0))
@@ -487,7 +571,7 @@ func drop_fish(pos:Vector2) -> bool:
 
 func drag_motion(pos:Vector2) -> void:
 	if press_item<0: return
-	if not handling() or not near_skiff() or equipped()!=press_item:
+	if not handling() or not near_cooler() or equipped()!=press_item:
 		cancel_drag()
 		return
 	if not dragging and pos.distance_to(press_at)<5: return
@@ -514,7 +598,7 @@ func handle_pointer(event:InputEventMouseButton) -> bool:
 	if event.button_index!=MOUSE_BUTTON_LEFT: return false
 	if looking():
 		# With the cursor hidden, pressing while holding a fish picks it up to drag from where it is in the hand.
-		if id>=0 and id<8 and near_skiff() and is_instance_valid(held):
+		if id>=0 and id<8 and near_cooler() and is_instance_valid(held):
 			press_item=id
 			pointer=camera.unproject_position(held.global_position)
 			press_at=pointer
@@ -525,15 +609,15 @@ func handle_pointer(event:InputEventMouseButton) -> bool:
 		active_slot=slot
 		id=equipped()
 		refresh_slots()
-		if id>=0 and id<8 and near_skiff():
+		if id>=0 and id<8 and near_cooler():
 			press_item=id
 			press_at=event.position
 		return true
-	if not near_skiff(): return false
-	if id>=0 and id<8 and is_instance_valid(held) and camera.unproject_position(held.global_position).distance_to(event.position)<23:
+	if id>=0 and id<8 and near_cooler() and is_instance_valid(held) and camera.unproject_position(held.global_position).distance_to(event.position)<23:
 		press_item=id
 		press_at=event.position
 		return true
+	if not near_skiff(): return false
 	var index:=deck.fish_under_pointer(camera,event.position)
 	if index>=0: return pickup(index)
 	return false
@@ -655,6 +739,16 @@ func set_ashore(value: bool, feet: Vector3) -> void:
 	rod.reparent(actor(),false)
 	speed=0
 	trading=false
+	cancel_drag()
+	if value and cooler_place==Stow.BOAT:
+		# Stepping off, you take the cooler with you.
+		cooler_place=Stow.CARRIED
+		refresh_slots()
+		active_slot=slots.find(COOLER)
+	elif not value and cooler_place!=Stow.BOAT:
+		# Boarding, it goes back in its place on the skiff, wherever you left it.
+		stow_cooler()
+	refresh_slots()
 
 func enter_home(local_feet: Vector3) -> void:
 	inside=true
@@ -704,7 +798,10 @@ func interact() -> void:
 		boat.rotation.y=0
 		set_ashore(true,Harbor.dock(island))
 	elif walker.position.distance_to(Harbor.dock(island))<2.7:
+		# Boarding takes the cooler along, so at the pier it comes before picking the cooler up.
 		set_ashore(false,walker.position)
+	elif cooler_place==Stow.GROUND and walker.position.distance_to(deck.cooler.global_position)<1.9:
+		pick_up_cooler()
 	elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2:
 		trading=true
 		hud.show_book=false
@@ -755,7 +852,7 @@ func _input(event: InputEvent) -> void:
 			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9:
 				if trading:
 					if event.keycode in [KEY_1,KEY_2,KEY_3]: trade(event.keycode-KEY_1+1)
-				elif not hud.show_book:
+				elif not hud.show_book and phase in [Phase.SAIL,Phase.LANDED]:
 					cancel_drag()
 					active_slot=posmod(event.keycode-KEY_1,10)
 					refresh_slots()
@@ -865,6 +962,26 @@ func status(action: String, detail: String) -> void:
 		hud.detail = detail
 		hud.queue_redraw()
 
+func land_catch() -> void:
+	counts[target]+=1
+	if walking:
+		# Ashore there is no deck: the fish comes to hand, to go in the cooler beside you.
+		if room_for(target):
+			pocket[target]+=1
+			shore_catch=target
+		else: hold[target]+=1
+		refresh_slots()
+	else:
+		deck.add_fish(target,0,prize.global_position,true)
+		prize.hide()
+	save_game()
+	phase = Phase.LANDED
+	sound(CHIME,-9)
+	timer = 1.6
+	reel.active = false
+	float_body.hide()
+	line_mesh.hide()
+
 func finish(message: String) -> void:
 	phase = Phase.SAIL
 	note = message
@@ -934,7 +1051,7 @@ func idle_prompt() -> void:
 		else: status("Inside your shack","Bed  ·  Door")
 	elif timer>0 and not note.is_empty() and not note.begins_with("Holding "): status(note,"WASD to move   ·   J for your journal")
 	elif trading: status("At the fish market","E  Leave")
-	elif near_skiff() and equipped() in range(8):
+	elif near_cooler() and equipped() in range(8):
 		status("Holding "+SPECIES[equipped()],"Drag fish to cooler")
 	elif not walking and not deck.records.is_empty():
 		status("Loose catch on deck","R  Pick up fish")
@@ -989,7 +1106,12 @@ func _physics_process(dt: float) -> void:
 			if walking: walk(dt)
 			else: navigate(dt)
 			idle_prompt()
-			if tap and not trading and not inside and use_time<=0 and not dragging and not hud.show_book and not hud.chart:
+			if tap and not trading and not inside and use_time<=0 and not dragging and not hud.show_book and not hud.chart and equipped()!=ROD:
+				# The first press takes the rod out (ashore, that sets the cooler down); the next one casts.
+				aimed=false
+				active_slot=slots.find(ROD)
+				refresh_slots()
+			elif tap and not trading and not inside and use_time<=0 and not dragging and not hud.show_book and not hud.chart:
 				var point: Variant=cast_spot()
 				if point!=null:
 					phase=Phase.CAST
@@ -1048,22 +1170,16 @@ func _physics_process(dt: float) -> void:
 			prize.position=float_body.position+Vector3(0,-.13,0)
 			prize.rotation.y=lerp_angle(prize.rotation.y,PI+sin(reel.fish_angle)*.66,1.-exp(-dt*4.))
 			if reel.escaped(): finish("The fish slipped the hook")
-			elif reel.progress>=1.0:
-				counts[target]+=1
-				deck.add_fish(target,0,prize.global_position,true)
-				prize.hide()
-				save_game()
-				phase = Phase.LANDED
-				sound(CHIME,-9)
-				timer = 1.6
-				reel.active = false
-				float_body.hide()
-				line_mesh.hide()
+			elif reel.progress>=1.0: land_catch()
 		Phase.LANDED:
 			status("Landed a "+SPECIES[target]+"!","%s   ·   On deck   ·   R  Pick up" % Catalog.GRADES[Catalog.RANK[target]])
 			prize.position = actor().to_global(Vector3(.4,1.25+.18*sin(clock*3),.67))
 			prize.rotation.y = .4*sin(clock*2)
-			if timer<=0 or tap: finish("Catch recorded • R to pick up")
+			if timer<=0 or tap:
+				finish("Catch recorded • R to pick up")
+				if shore_catch>=0 and slots.has(shore_catch): active_slot=slots.find(shore_catch)
+				shore_catch=-1
+				refresh_slots()
 	if phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL]:
 		draw_cord(line_mesh,actor().to_global(tip),float_body.position+Vector3.UP*.17,Vector3.DOWN*(.03 if phase==Phase.REEL else .24),.010)
 	elif phase==Phase.SAIL and not inside and use_time<=0:

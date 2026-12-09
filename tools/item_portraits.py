@@ -1,5 +1,6 @@
 """Orthographic inventory portraits rendered from the in-game glTF triangles."""
 import json
+import math
 import struct
 from pathlib import Path
 from PIL import Image, ImageDraw
@@ -7,7 +8,8 @@ from PIL import Image, ImageDraw
 assets=Path(__file__).resolve().parents[1]/'assets'
 dest=assets/'portraits'
 dest.mkdir(exist_ok=True)
-for name in ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sunscale','bread','water_flask']:
+
+def triangles(name, offset=(0,0,0)):
     raw=(assets/(name+'.glb')).read_bytes()
     size=struct.unpack_from('<I',raw,12)[0]
     doc=json.loads(raw[20:20+size]); start=28+size
@@ -16,6 +18,13 @@ for name in ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sun
         a=start+view['byteOffset']
         arrays.append(list(struct.iter_unpack('<fff',raw[a:a+view['byteLength']])))
     pos,norm,color=arrays
+    return [(x+offset[0],y+offset[1],z+offset[2]) for x,y,z in pos],norm,color
+
+def portrait(name, parts):
+    pos,norm,color=[],[],[]
+    for part,offset in parts:
+        p,n,c=triangles(part,offset)
+        pos+=p; norm+=n; color+=c
     points=[(x*.985-z*.17,-y*.95+z*.30+x*.05) for x,y,z in pos]
     xs,ys=zip(*points); scale=min(435/max(.01,max(xs)-min(xs)),200/max(.01,max(ys)-min(ys)))
     cx=(min(xs)+max(xs))/2;cy=(min(ys)+max(ys))/2
@@ -27,3 +36,34 @@ for name in ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sun
         rgb=tuple(max(0,min(255,round(255*(1.055*v**(1/2.4)-.055)*light))) for v in color[i])
         draw.polygon([(240+(x-cx)*scale,120+(y-cy)*scale) for x,y in points[i:i+3]],rgb+(255,))
     im.resize((160,80),Image.Resampling.LANCZOS).save(dest/(name+'.png'))
+
+def rod():
+    # The rod has no model in the game (it is drawn as a bending strip), so its portrait is drawn:
+    # a tapered blank in the rod's brown, a cork grip, a reel under the grip and the line to the tip.
+    im=Image.new('RGBA',(480,240)); draw=ImageDraw.Draw(im)
+    butt,tip=(46,206),(440,30)
+    along=(tip[0]-butt[0],tip[1]-butt[1]); length=math.hypot(*along)
+    ux,uy=along[0]/length,along[1]/length; nx,ny=-uy,ux
+    def at(t,side=0.0):
+        return (butt[0]+along[0]*t+nx*side,butt[1]+along[1]*t+ny*side)
+    def segment(t0,t1,w0,w1,rgb):
+        draw.polygon([at(t0,-w0),at(t1,-w1),at(t1,w1),at(t0,w0)],rgb)
+    draw.line([at(.27,13),at(.62,26),tip],fill=(244,227,183,255),width=2)
+    segment(0,.04,9,9,(70,46,32,255))
+    segment(.04,.25,8,7,(203,160,107,255))
+    segment(.04,.25,2,2,(222,184,131,255))
+    segment(.25,1,5,1.6,(105,67,44,255))
+    for t in (.42,.58,.72,.85,.95):
+        draw.ellipse([at(t,4.5)[0]-3,at(t,4.5)[1]-3,at(t,4.5)[0]+3,at(t,4.5)[1]+3],outline=(200,200,190,255),width=2)
+    foot=at(.3,9); body=at(.3,25)
+    draw.line([at(.3,4),foot],fill=(80,86,90,255),width=6)
+    draw.ellipse([body[0]-17,body[1]-14,body[0]+17,body[1]+14],fill=(70,78,84,255))
+    draw.ellipse([body[0]-11,body[1]-9,body[0]+11,body[1]+9],fill=(148,156,158,255))
+    draw.line([(body[0]+4,body[1]+2),(body[0]+19,body[1]+10)],fill=(200,160,90,255),width=4)
+    im.resize((160,80),Image.Resampling.LANCZOS).save(dest/'rod.png')
+
+for name in ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sunscale','bread','water_flask']:
+    portrait(name,[(name,(0,0,0))])
+# The lid sits closed on the cooler, as in the game.
+portrait('cooler',[('cooler',(0,0,0)),('cooler_lid',(0,.375,-.24))])
+rod()

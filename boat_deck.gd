@@ -3,6 +3,8 @@ extends Node3D
 signal changed(message: String)
 const Catalog=preload("res://fish_catalog.gd")
 const GULL_DELAY:=75.0
+# Where the cooler sits on the skiff's floor.
+const COOLER_SPOT:=Vector3(-.91,.225,-.42)
 var records: Array = []
 var models: Array[Node3D] = []
 var spawn_model: Callable
@@ -21,7 +23,7 @@ func setup(factory: Callable, bird: Node3D) -> void:
 	gull=bird
 	cooler=spawn_model.call(preload("res://assets/cooler.glb"))
 	add_child(cooler)
-	cooler.position=Vector3(-.91,.225,-.42)
+	cooler.position=COOLER_SPOT
 	lid=spawn_model.call(preload("res://assets/cooler_lid.glb"))
 	cooler.add_child(lid)
 	lid.position=Vector3(0,.375,-.24)

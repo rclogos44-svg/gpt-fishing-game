@@ -8,7 +8,10 @@ rebuild galaxy.html, and push.
 
 ## Playtest
 `tools/playtest/run.sh [out_dir]` renders fixed views (day, dusk, night, low and high camera, islands,
-journal, cabin) to PNGs and prints only problems plus PASS or FAIL. It needs Godot 4.7 (set `GODOT`) and xvfb.
+journal, cabin, the pier ramps, the cooler ashore) to PNGs, scripts the controls (mouse look, rod, cooler, casting,
+eating), checks that nothing stands on the walkways, and prints only problems plus PASS or FAIL.
+It needs Godot 4.7 (set `GODOT`) and xvfb. After changing a model, run `godot --headless --path . --import` first:
+the playtest runs the game directly and would otherwise use the old import.
 
 ## Every update: push to main and publish
 (owner, 2026-12-09) After every update, once the playtest passes, push it to main and publish it to the site
