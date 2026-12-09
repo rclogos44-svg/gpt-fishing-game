@@ -22,15 +22,11 @@ var camera := Camera3D.new()
 var frame := Vector3.ZERO
 var view_yaw := 0.0
 var view_pitch := 0.0
-# The mouse turns the camera whenever nothing on screen needs the pointer; Esc frees it until the next click.
-var look_paused := false
-var look_locked := false
-var free_time := 0.0
-var look_asked := -1000
-var look_since := 0
-var was_needed := true
-# Where a fish being dragged is while the cursor is hidden.
-var pointer := Vector2.ZERO
+# Holding right click and moving turns the camera; a right click that hardly moves eats or drinks instead.
+var look_pending := false
+var look_distance := 0.0
+# Where the mouse last was.
+var mouse_at := Vector2.ZERO
 var camera_distance := 1.0
 var tide := ShaderMaterial.new()
 var hud := HUD.new()
@@ -48,8 +44,9 @@ var hold := [0,0,0,0,0,0,0,0]
 var walker := Node3D.new()
 var walking := false
 var cooler_place := Stow.BOAT
-# A fish landed from the shore, waiting to be put in your hand when the landing finishes.
-var shore_catch := -1
+# Open to take fish out; the camera leans in over it while it is open.
+var cooler_open := false
+var cooler_focus := 0.0
 var island := 0
 var trading := false
 var money := 12
@@ -76,7 +73,11 @@ var slots: Array=[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
 var active_slot:=-1
 var held:Node3D
 var shown_item:=-1
+# The fish under the left button: from your hand, from its hotbar slot, or a loose one off the deck or the ground.
+enum Grip { HAND, SLOT, LOOSE }
 var press_item:=-1
+var press_from:=Grip.HAND
+var press_model:Node3D
 var press_at:=Vector2.ZERO
 var dragging:=false
 var eating_prop:Node3D
@@ -400,6 +401,7 @@ func update_world(dt: float) -> void:
 	hud.shop=trading
 	hud.shop_note=market_message
 	hud.cargo_value=cargo_value()
+	deck.fill(hold)
 	refresh_slots()
 	hud.queue_redraw()
 
@@ -448,13 +450,35 @@ func near_cooler() -> bool:
 func handling() -> bool:
 	return phase in [Phase.SAIL,Phase.LANDED] and not trading and not hud.show_book and not hud.chart and sleep_time<=0 and use_time<=0
 
-func pickup(index:int) -> bool:
-	if not handling() or not near_skiff(): return false
-	if index<0 or index>=deck.records.size() or not room_for(int(deck.records[index].species)):
+# A loose fish on the skiff is in reach from on board or beside it; one on the ground, from a few steps away.
+func can_reach(index:int) -> bool:
+	if inside or index<0 or index>=deck.records.size(): return false
+	if deck.on_ground(index): return walking and walker.position.distance_to(deck.records[index].at)<4.8
+	return near_skiff()
+
+# Fish go in the cooler when it is beside you or in your arms.
+func can_store() -> bool:
+	return cooler_place==Stow.CARRIED or near_cooler()
+
+func store(id:int, from:Vector3) -> void:
+	hold[id]+=1
+	deck.settle_fish(id,from)
+	refresh_slots()
+	deck_changed("Put a "+SPECIES[id]+" in the cooler")
+
+# A click on a loose fish puts it straight in the cooler; only with the cooler far away does it come to hand.
+func stow_loose(index:int) -> bool:
+	if not handling() or not can_reach(index): return false
+	var id:=int(deck.records[index].species)
+	var from:=deck.models[index].global_position
+	if can_store():
+		deck.take_fish(index)
+		store(id,from)
+		return true
+	if not room_for(id):
 		note="Your hands are full"
 		return false
-	var id:=deck.take_fish(index)
-	if id<0: return false
+	deck.take_fish(index)
 	pocket[id]+=1
 	refresh_slots()
 	active_slot=slots.find(id)
@@ -463,6 +487,21 @@ func pickup(index:int) -> bool:
 	if phase==Phase.SAIL: timer=1.5
 	save_game()
 	return true
+
+# One fish of a kind comes out of the open cooler into your hand.
+func take_out(id:int) -> void:
+	if id<0 or hold[id]<=0: return
+	if not room_for(id):
+		note="Your hands are full"
+		timer=1.5
+		return
+	hold[id]-=1
+	pocket[id]+=1
+	refresh_slots()
+	active_slot=slots.find(id)
+	refresh_slots()
+	deck.fill(hold)
+	deck_changed("Took a "+SPECIES[id]+" out")
 
 func sync_hand() -> void:
 	var id:=equipped()
@@ -481,12 +520,11 @@ func sync_hand() -> void:
 		held.position=Vector3(.05,1.06,.50)
 		held.rotation=Vector3(.10,-.16,.08) if id<8 else Vector3.ZERO
 		held.visible=true
-		if dragging:
-			var depth:=-camera.to_local(deck.cooler.to_global(Vector3(0,.55,0))).z
-			held.global_position=camera.project_position(pointer_position(),maxf(.5,depth))
+		if dragging and press_from!=Grip.LOOSE: held.global_position=drag_point(mouse_at)
 	elif is_instance_valid(held): held.hide()
 	# The rod is out only while it is in hand, and through a cast until the fish is landed or lost.
-	var rod_out:=not inside and use_time<=0 and sleep_time<=0 and (id==ROD or phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL])
+	# It is laid aside while the camera leans over the open cooler.
+	var rod_out:=not inside and use_time<=0 and sleep_time<=0 and cooler_focus<.3 and (id==ROD or phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL])
 	rod.visible=rod_out
 	if not rod_out: line_mesh.hide()
 	sync_cooler(id==COOLER and free_hands)
@@ -504,23 +542,47 @@ func sync_cooler(in_hand: bool) -> void:
 	cooler.rotation=Vector3.ZERO
 	cooler.visible=in_hand
 
-# Set down beside you on level ground, sunk a little into the higher side rather than left hanging over the lower one.
+# How far a spot on the ground is from the camera's view: 0 when it is in the open part of the screen.
+func out_of_view(p:Vector3) -> float:
+	if camera.is_position_behind(p): return 3.0
+	var at:=camera.unproject_position(p)
+	var room:=Rect2(Vector2(50,60),get_viewport().get_visible_rect().size-Vector2(100,150))
+	return clampf(at.distance_to(at.clamp(room.position,room.end))/120.0,0,2)
+
+# How much nearer the camera than you a spot is: there it sits low on the screen, behind you or off the bottom.
+func toward_camera(p:Vector3) -> float:
+	var eye:=Vector2(camera.global_position.x,camera.global_position.z)
+	return clampf((eye.distance_to(Vector2(walker.position.x,walker.position.z))-eye.distance_to(Vector2(p.x,p.z)))/.6+.4,0,1.5)
+
+# 1 when a spot just past you would be hidden behind your body on screen.
+func behind_you(p:Vector3) -> float:
+	var feet:=camera.unproject_position(walker.position)
+	var head:=camera.unproject_position(walker.position+Vector3(0,1.45,0))
+	var at:=camera.unproject_position(p)
+	var gap:=at.distance_to(Geometry2D.get_closest_point_to_segment(at,feet,head))
+	return 1.0 if gap<feet.distance_to(head)*.3+18 and p.distance_to(camera.global_position)>walker.position.distance_to(camera.global_position) else 0.0
+
+# Set down beside you on level ground, where the camera sees it, sunk a little into the higher side rather than left hanging over the lower one.
 func set_cooler_down() -> void:
 	var facing:=walker.rotation.y
 	var forward:=Vector3(sin(facing),0,cos(facing))
-	var side:=Vector3(forward.z,0,-forward.x)
 	var spot:=walker.position
-	for offset in [side*.85-forward*.2,-side*.85-forward*.2,-forward*.9,forward*.9]:
-		var p:Vector3=walker.position+offset
+	var best:=INF
+	for k in 12:
+		var direction:=forward.rotated(Vector3.UP,k*TAU/12)
+		var p:Vector3=walker.position+direction*.9
 		var lowest:=INF
 		var highest:=-INF
 		for corner in [Vector3(-.36,0,-.25),Vector3(.36,0,-.25),Vector3(-.36,0,.26),Vector3(.36,0,.26),Vector3.ZERO]:
 			var y:=Harbor.ground(p+corner.rotated(Vector3.UP,facing),island)
 			lowest=minf(lowest,y if y>=0 else -INF)
 			highest=maxf(highest,y)
-		if lowest>=0 and highest-lowest<.14 and absf(lowest-walker.position.y)<.45:
+		if lowest<0 or highest-lowest>=.14 or absf(lowest-walker.position.y)>=.45: continue
+		# Beside you rather than in your path, and never between you and the camera.
+		var score:=.4*absf(direction.dot(forward))+out_of_view(Vector3(p.x,lowest+.2,p.z))+toward_camera(p)+behind_you(p)
+		if score<best:
+			best=score
 			spot=Vector3(p.x,lowest,p.z)
-			break
 	var cooler:=deck.cooler
 	cooler.reparent(self,false)
 	cooler.scale=Vector3.ONE
@@ -531,6 +593,7 @@ func set_cooler_down() -> void:
 	refresh_slots()
 
 func pick_up_cooler() -> void:
+	cooler_open=false
 	cooler_place=Stow.CARRIED
 	refresh_slots()
 	active_slot=slots.find(COOLER)
@@ -538,6 +601,7 @@ func pick_up_cooler() -> void:
 	sync_hand()
 
 func stow_cooler() -> void:
+	cooler_open=false
 	var cooler:=deck.cooler
 	cooler.reparent(deck,false)
 	cooler.scale=Vector3.ONE
@@ -548,142 +612,109 @@ func stow_cooler() -> void:
 	refresh_slots()
 
 func cancel_drag() -> void:
+	if press_from==Grip.LOOSE and dragging and is_instance_valid(press_model): deck.put_back(press_model)
 	press_item=-1
+	press_model=null
 	dragging=false
-	deck.opening=false
-	hud.drag_item=-1
-	hud.drop_target=Rect2()
-	hud.queue_redraw()
+	deck.grabbed=null
+
+func grip(id:int, from:Grip, model:Node3D, pos:Vector2) -> void:
+	press_item=id
+	press_from=from
+	press_model=model
+	press_at=pos
+	deck.grabbed=model
+
+func over_cooler(pos:Vector2) -> bool:
+	return near_cooler() and deck.cooler_target(camera).has_point(pos)
+
+# A dragged fish rides under the pointer at the depth of the cooler's rim, or of where it lay when the cooler is away.
+func drag_point(pos:Vector2) -> Vector3:
+	var anchor:=deck.cooler.to_global(Vector3(0,.55,0))
+	if not near_cooler() and press_from==Grip.LOOSE and is_instance_valid(press_model):
+		var rest:=deck.rest_place(press_model)
+		anchor=rest if press_model.top_level else deck.to_global(rest)
+	# Held a little nearer than the cooler, so the fish shows over it rather than sinking into it.
+	return camera.project_position(pos,maxf(.5,-camera.to_local(anchor).z-.5))
 
 func drop_fish(pos:Vector2) -> bool:
 	var id:=press_item
-	var valid:bool=dragging and handling() and near_cooler() and id>=0 and id<8 and pocket[id]>0 and deck.cooler_target(camera).has_point(pos)
+	var from:=press_from
+	var model:=press_model
+	var over:=dragging and handling() and over_cooler(pos)
+	var at:=drag_point(pos)
+	# A fish let go over the cooler drops in from where it is, so it doesn't slide back first.
+	if over: dragging=false
 	cancel_drag()
-	if not valid: return false
-	var lip:=deck.cooler.to_global(Vector3(0,.55,0))
-	var landing:=camera.project_position(pos,maxf(.5,-camera.to_local(lip).z))
-	pocket[id]-=1
-	hold[id]+=1
-	deck.settle_fish(id,landing)
-	refresh_slots()
-	deck_changed("Placed "+SPECIES[id]+" in the cooler")
+	if not over: return false
+	if from==Grip.LOOSE:
+		var index:=deck.models.find(model)
+		if index<0: return false
+		deck.take_fish(index)
+	elif pocket[id]>0: pocket[id]-=1
+	else: return false
+	store(id,at)
 	return true
+
+# A click on a fish, without dragging it, puts it in the cooler.
+func click_item() -> void:
+	var id:=press_item
+	var from:=press_from
+	var model:=press_model
+	cancel_drag()
+	if from==Grip.LOOSE:
+		stow_loose(deck.models.find(model))
+	elif from==Grip.HAND and can_store() and pocket[id]>0 and is_instance_valid(held):
+		pocket[id]-=1
+		store(id,held.global_position)
 
 func drag_motion(pos:Vector2) -> void:
 	if press_item<0: return
-	if not handling() or not near_cooler() or equipped()!=press_item:
+	var lost:=not handling()
+	if press_from==Grip.LOOSE: lost=lost or not is_instance_valid(press_model)
+	else: lost=lost or equipped()!=press_item or not near_cooler()
+	if lost:
 		cancel_drag()
 		return
 	if not dragging and pos.distance_to(press_at)<5: return
 	dragging=true
-	deck.opening=true
-	hud.drag_item=press_item
-	var rect:=deck.cooler_target(camera)
-	hud.drop_target=hud.get_global_transform_with_canvas().affine_inverse()*rect
-	hud.over_cooler=rect.has_point(pos)
-	hud.queue_redraw()
+	if press_from==Grip.LOOSE: press_model.global_position=drag_point(pos)
 
 func handle_pointer(event:InputEventMouseButton) -> bool:
-	if event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
-		if press_item>=0:
-			if looking() and not dragging:
-				# A click that never moved the fish casts, like any other click while looking around.
-				cancel_drag()
-				cast_at_view()
-			else: drop_fish(pointer_position())
-			return true
-		return false
-	if not event.pressed or not handling(): return false
-	var id:=equipped()
 	if event.button_index!=MOUSE_BUTTON_LEFT: return false
-	if looking():
-		# With the cursor hidden, pressing while holding a fish picks it up to drag from where it is in the hand.
-		if id>=0 and id<8 and near_cooler() and is_instance_valid(held):
-			press_item=id
-			pointer=camera.unproject_position(held.global_position)
-			press_at=pointer
-			return true
-		# There is no pointer to aim at the deck with, so a click near the skiff picks up a loose fish first:
-		# the one that has waited longest, which a gull would take first. Casting waits until the deck is clear.
-		if not (id>=0 and id<8) and near_skiff() and not deck.records.is_empty():
-			pickup(0)
-			return true
-		return false
-	var slot:=hud.slot_at(hud.get_local_mouse_position())
+	if not event.pressed:
+		if press_item<0: return false
+		if dragging: drop_fish(event.position)
+		else: click_item()
+		return true
+	if not handling(): return false
+	var pos:=event.position
+	var id:=equipped()
+	var slot:=hud.slot_at(pos)
 	if slot>=0:
 		active_slot=slot
 		id=equipped()
 		refresh_slots()
-		if id>=0 and id<8 and near_cooler():
-			press_item=id
-			press_at=event.position
+		if id>=0 and id<8 and near_cooler(): grip(id,Grip.SLOT,null,pos)
 		return true
-	if id>=0 and id<8 and near_cooler() and is_instance_valid(held) and camera.unproject_position(held.global_position).distance_to(event.position)<23:
-		press_item=id
-		press_at=event.position
+	var index:=deck.fish_under_pointer(camera,pos,can_reach)
+	if index>=0:
+		grip(int(deck.records[index].species),Grip.LOOSE,deck.models[index],pos)
 		return true
-	if not near_skiff(): return false
-	var index:=deck.fish_under_pointer(camera,event.position)
-	if index>=0: return pickup(index)
+	if id>=0 and id<8 and is_instance_valid(held) and held.visible and camera.unproject_position(held.global_position).distance_to(pos)<23:
+		grip(id,Grip.HAND,null,pos)
+		return true
+	if over_cooler(pos):
+		# Click the cooler to open it. Open, a click takes out the fish nearest the pointer, or shuts it when it is empty.
+		var kind:=deck.content_under_pointer(camera,pos) if cooler_open else -1
+		if kind>=0: take_out(kind)
+		else: cooler_open=not cooler_open
+		return true
+	if cooler_open:
+		# Any other click just shuts the cooler.
+		cooler_open=false
+		return true
 	return false
-
-func looking() -> bool:
-	return Input.mouse_mode==Input.MOUSE_MODE_CAPTURED
-
-# Only the title and the journal are clicked through; everywhere else the mouse looks around.
-func pointer_needed() -> bool:
-	return hud.title_open or hud.show_book
-
-func pointer_position() -> Vector2:
-	return pointer if looking() else get_viewport().get_mouse_position()
-
-# Browsers lock the pointer only in answer to a click or a key, so this is called from input handling.
-func resume_look() -> void:
-	if not pointer_needed() and not look_paused and not looking():
-		look_asked=Time.get_ticks_msec()
-		Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
-
-func sync_cursor(dt: float) -> void:
-	var locked:=looking()
-	var needed:=pointer_needed()
-	if needed:
-		if locked: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
-		locked=false
-		look_paused=false
-	elif was_needed and Time.get_ticks_msec()-look_asked>500:
-		# The journal closed on its own (a bite was struck): go back to looking around.
-		# A browser grants a lock a moment after it is asked, so a close by key has already asked.
-		resume_look()
-	elif look_locked and not locked:
-		# The browser or the window let go of the pointer (Esc, another tab); wait for a click.
-		look_paused=true
-		cancel_drag()
-	if locked and not look_locked: look_since=Time.get_ticks_msec()
-	look_locked=locked
-	was_needed=needed
-	free_time=0.0 if locked or needed else free_time+dt
-	var hint:=free_time>.4 and not inside
-	if hud.look_hint!=hint:
-		hud.look_hint=hint
-		hud.queue_redraw()
-
-# A click while looking around casts where the camera faces: toward the water under the middle of the screen, within reach.
-func cast_at_view() -> void:
-	if phase!=Phase.SAIL or trading or inside or hud.show_book or hud.chart or use_time>0 or sleep_time>0: return
-	var base:=actor().position
-	var middle:=get_viewport().get_visible_rect().size*.5
-	var reach:=6.5
-	var at:Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(middle),camera.project_ray_normal(middle))
-	if at is Vector3: reach=clampf(Vector2(at.x-base.x,at.z-base.z).length(),3.2,8.0)
-	for turn in [0.0,.35,-.35,.7,-.7]:
-		for distance in [reach,5.5,3.2]:
-			var spot:=Vector3(base.x,0,base.z)+Vector3(0,0,-distance).rotated(Vector3.UP,view_yaw+turn)
-			if Harbor.water(spot):
-				aim_point=spot
-				aimed=true
-				taps=true
-				return
-	taps=true
 
 func deck_changed(message: String) -> void:
 	note=message
@@ -745,6 +776,7 @@ func set_ashore(value: bool, feet: Vector3) -> void:
 	speed=0
 	trading=false
 	cancel_drag()
+	cooler_open=false
 	if value and cooler_place==Stow.BOAT:
 		# Stepping off, you take the cooler with you.
 		cooler_place=Stow.CARRIED
@@ -820,38 +852,60 @@ func update_camera(dt: float) -> void:
 	if inside: return
 	frame = frame.lerp(actor().position,1-exp(-dt*4.0))
 	var offset := (Vector3(0,6.1,7.7) if walking else Vector3(0,5.7,10.5))*camera_distance
-	camera.position = frame+offset.rotated(Vector3.RIGHT,view_pitch).rotated(Vector3.UP,view_yaw)
-	camera.look_at(frame+Vector3(0,1.63,-3.9).rotated(Vector3.UP,view_yaw))
+	var eye := frame+offset.rotated(Vector3.RIGHT,view_pitch).rotated(Vector3.UP,view_yaw)
+	var aim := frame+Vector3(0,1.63,-3.9).rotated(Vector3.UP,view_yaw)
+	# With the cooler open the camera leans in over its front, opposite the lid, close enough to pick out each fish.
+	cooler_focus=move_toward(cooler_focus,1.0 if cooler_open else 0.0,dt*3.0)
+	if cooler_focus>0:
+		var lean:=smoothstep(0.0,1.0,cooler_focus)
+		var box:=deck.cooler.global_position
+		var front:=deck.cooler.global_basis.z
+		front=Vector3(front.x,0,front.z).normalized()
+		eye=eye.lerp(box+Vector3(0,1.5,0)+front*.62,lean)
+		aim=aim.lerp(box+Vector3(0,.15,0),lean)
+	camera.position = eye
+	camera.look_at(aim)
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouse: mouse_at=event.position
 	if hud.title_open:
 		var enter:bool=event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_KP_ENTER]
-		var click:bool=event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and hud.play_button().has_point(hud.get_local_mouse_position())
+		var click:bool=event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and hud.play_button().has_point(event.position)
 		if enter or click:
 			hud.title_open=false
 			hud.queue_redraw()
 			get_viewport().set_input_as_handled()
-			resume_look()
-		return
-	if event is InputEventMouseMotion and looking():
-		# A browser can report one big jump as the lock takes hold, so the first moment of movement is ignored.
-		if not look_locked or Time.get_ticks_msec()-look_since<150: return
-		if press_item>=0:
-			# Holding the button on a fish moves the fish, not the view.
-			pointer=(pointer+event.relative).clamp(Vector2.ZERO,get_viewport().get_visible_rect().size)
-			drag_motion(pointer)
-		elif not inside:
-			view_yaw=wrapf(view_yaw-event.relative.x*.006,-PI,PI)
-			view_pitch=clampf(view_pitch-event.relative.y*.004,-.48,.22)
 		return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT:
-		if event.pressed and handling() and equipped()>=8: supply(equipped()==8)
+		var food_in_hand:=handling() and equipped() in [8,9]
+		if event.pressed:
+			look_pending=not (inside or dragging or trading or hud.show_book or hud.chart)
+			look_distance=0.0
+			# The cabin keeps a fixed view, so there a right click eats or drinks at once.
+			if inside and food_in_hand: supply(equipped()==8)
+		else:
+			if look_pending and look_distance<5.0 and food_in_hand: supply(equipped()==8)
+			look_pending=false
 		return
+	if event is InputEventMouseMotion and look_pending:
+		if not (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) or inside or trading or hud.show_book or hud.chart:
+			look_pending=false
+		else:
+			look_distance+=event.relative.length()
+			if look_distance>=5.0:
+				view_yaw=wrapf(view_yaw-event.relative.x*.006,-PI,PI)
+				view_pitch=clampf(view_pitch-event.relative.y*.004,-.48,.22)
+			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_E:
 				if not hud.show_book and not dragging: interact()
-			KEY_R: pickup(0)
+			KEY_R:
+				# The loose fish that has waited longest goes in the cooler.
+				for i in deck.records.size():
+					if can_reach(i):
+						stow_loose(i)
+						break
 			KEY_F: supply(true)
 			KEY_G: supply(false)
 			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9:
@@ -862,28 +916,18 @@ func _input(event: InputEvent) -> void:
 					active_slot=posmod(event.keycode-KEY_1,10)
 					refresh_slots()
 			KEY_ESCAPE:
-				var busy:=press_item>=0 or trading
 				cancel_drag()
 				trading=false
+				cooler_open=false
 				ui_tick=0
-				if looking() and not busy:
-					Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
-					look_paused=true
-					look_locked=false
-		resume_look()
 	if event is InputEventMouseMotion:
 		drag_motion(event.position)
 	if event is InputEventMouseButton and handle_pointer(event): return
-	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and not looking() and not pointer_needed():
-		# Any other click with the cursor free goes back to looking around.
-		look_paused=false
-		resume_look()
-		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.BITE:
 			taps=true
-		if event.button_index==MOUSE_BUTTON_LEFT and looking(): cast_at_view()
-		elif event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(hud.get_local_mouse_position()) and hud.slot_at(hud.get_local_mouse_position())<0:
+		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(event.position) and hud.slot_at(event.position)<0:
+			# A click on the water within reach casts there; with the rod away, the click takes it out first.
 			var at: Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(event.position),camera.project_ray_normal(event.position))
 			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at):
 				aim_point=at
@@ -969,16 +1013,10 @@ func status(action: String, detail: String) -> void:
 
 func land_catch() -> void:
 	counts[target]+=1
-	if walking:
-		# Ashore there is no deck: the fish comes to hand, to go in the cooler beside you.
-		if room_for(target):
-			pocket[target]+=1
-			shore_catch=target
-		else: hold[target]+=1
-		refresh_slots()
-	else:
-		deck.add_fish(target,0,prize.global_position,true)
-		prize.hide()
+	# On board the fish lands on the deck; ashore it drops on the ground beside you, near the cooler.
+	if walking: deck.add_fish(target,0,prize.global_position,true,shore_spot(),randf_range(-PI,PI))
+	else: deck.add_fish(target,0,prize.global_position,true)
+	prize.hide()
 	save_game()
 	phase = Phase.LANDED
 	sound(CHIME,-9)
@@ -986,6 +1024,32 @@ func land_catch() -> void:
 	reel.active = false
 	float_body.hide()
 	line_mesh.hide()
+
+# A level patch of ground within a step or two, as near the cooler as it can be without touching it or another fish.
+func shore_spot() -> Vector3:
+	var best:=walker.position
+	var best_score:=INF
+	var cooler_at:=deck.cooler.global_position
+	for ring in [.8,1.1,1.4,1.7]:
+		for k in 16:
+			var p:Vector3=walker.position+Vector3(cos(k*TAU/16),0,sin(k*TAU/16))*ring
+			var y:=Harbor.ground(p,island)
+			if y<0 or absf(y-walker.position.y)>.4: continue
+			var level:=true
+			for d in [Vector3(.22,0,0),Vector3(-.22,0,0),Vector3(0,0,.22),Vector3(0,0,-.22)]:
+				var h:=Harbor.ground(p+d,island)
+				if h<0 or absf(h-y)>.1: level=false
+			var spot:=Vector3(p.x,y,p.z)
+			if not level or (cooler_place==Stow.GROUND and spot.distance_to(cooler_at)<.75): continue
+			var crowded:=false
+			for record in deck.records:
+				if record.has("at") and Vector3(record.at).distance_to(spot)<.55: crowded=true
+			if crowded: continue
+			var score:float=(spot.distance_to(cooler_at) if cooler_place==Stow.GROUND else ring)+2.0*out_of_view(spot)+1.5*toward_camera(spot)+1.5*behind_you(spot)
+			if score<best_score:
+				best_score=score
+				best=spot
+	return best+Vector3(0,.07,0)
 
 func finish(message: String) -> void:
 	phase = Phase.SAIL
@@ -1059,7 +1123,7 @@ func idle_prompt() -> void:
 	elif near_cooler() and equipped() in range(8):
 		status("Holding "+SPECIES[equipped()],"Drag fish to cooler")
 	elif not walking and not deck.records.is_empty():
-		status("Loose catch on deck","R  Pick up fish")
+		status("Loose catch on deck","Click a fish to put it in the cooler")
 	elif walking:
 		if walker.position.distance_to(Harbor.dock(island))<2.7: status("Your skiff","E  Board")
 		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E  Trade")
@@ -1074,7 +1138,6 @@ func idle_prompt() -> void:
 			status("Open water","Space  Cast   ·   Wharf %s, %d m" % [bearing,v.length()])
 
 func _physics_process(dt: float) -> void:
-	sync_cursor(dt)
 	if hud.title_open: return
 	if sleep_time>0: gait.set_shader_parameter("walking",false)
 	clock += dt
@@ -1177,21 +1240,21 @@ func _physics_process(dt: float) -> void:
 			if reel.escaped(): finish("The fish slipped the hook")
 			elif reel.progress>=1.0: land_catch()
 		Phase.LANDED:
-			status("Landed a "+SPECIES[target]+"!","%s   ·   On deck   ·   R  Pick up" % Catalog.GRADES[Catalog.RANK[target]])
+			status("Landed a "+SPECIES[target]+"!",Catalog.GRADES[Catalog.RANK[target]])
 			prize.position = actor().to_global(Vector3(.4,1.25+.18*sin(clock*3),.67))
 			prize.rotation.y = .4*sin(clock*2)
 			if timer<=0 or tap:
-				finish("Catch recorded • R to pick up")
-				if shore_catch>=0 and slots.has(shore_catch): active_slot=slots.find(shore_catch)
-				shore_catch=-1
-				refresh_slots()
+				finish("Catch recorded")
 	if phase in [Phase.CAST,Phase.WAIT,Phase.BITE,Phase.REEL]:
 		draw_cord(line_mesh,actor().to_global(tip),float_body.position+Vector3.UP*.17,Vector3.DOWN*(.03 if phase==Phase.REEL else .24),.010)
 	elif phase==Phase.SAIL and not inside and use_time<=0:
 		line_mesh.show()
 		draw_cord(line_mesh,actor().to_global(tip),actor().to_global(tip+Vector3(.02,-.46,.02)),Vector3.RIGHT*.018,.009)
 	sync_hand()
-	if dragging: drag_motion(pointer_position())
+	if dragging: drag_motion(mouse_at)
+	# The cooler shuts once it is out of reach, and its lid opens while a fish is held over it.
+	if cooler_open and not (handling() and near_cooler() and movement().length()<.1): cooler_open=false
+	deck.opening=cooler_open or (dragging and over_cooler(mouse_at))
 	tide.set_shader_parameter("boat_xz",Vector2(boat.position.x,boat.position.z))
 	tide.set_shader_parameter("heading",Vector2(cos(boat.rotation.y),-sin(boat.rotation.y)))
 	tide.set_shader_parameter("speed",speed)

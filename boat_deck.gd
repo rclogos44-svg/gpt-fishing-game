@@ -5,6 +5,7 @@ const Catalog=preload("res://fish_catalog.gd")
 const GULL_DELAY:=75.0
 # Where the cooler sits on the skiff's floor.
 const COOLER_SPOT:=Vector3(-.91,.225,-.42)
+# Loose fish wait on the skiff's floor, or ashore on the ground where they were dropped ("at"), until they go in the cooler.
 var records: Array = []
 var models: Array[Node3D] = []
 var spawn_model: Callable
@@ -15,8 +16,15 @@ var approach:=Vector3.ZERO
 var gull: Node3D
 var cooler: Node3D
 var lid: Node3D
+# The lid opens while the cooler is open or a fish is held over it, and for a moment as one drops in.
 var opening:=false
 var close_delay:=0.0
+# A loose fish being dragged: the gull leaves it alone.
+var grabbed: Node3D
+# One fish of each kind in the cooler lies inside it, to be seen and taken out when the lid is open.
+var contents: Array[Node3D] = []
+var shown: Array = []
+var settling:=0
 
 func setup(factory: Callable, bird: Node3D) -> void:
 	spawn_model=factory
@@ -27,21 +35,68 @@ func setup(factory: Callable, bird: Node3D) -> void:
 	lid=spawn_model.call(preload("res://assets/cooler_lid.glb"))
 	cooler.add_child(lid)
 	lid.position=Vector3(0,.375,-.24)
+	add_ice()
+
+# A bed of crushed ice in the bottom of the cooler, under the fish: one slab and a scatter of cubes, drawn together.
+func add_ice() -> void:
+	var ice:=StandardMaterial3D.new()
+	ice.albedo_color=Color("#a8ccd3")
+	ice.roughness=.3
+	var chips:=StandardMaterial3D.new()
+	chips.albedo_color=Color("#eef8f8")
+	chips.roughness=.2
+	var bed:=MeshInstance3D.new()
+	var slab:=BoxMesh.new()
+	slab.size=Vector3(.6,.04,.35)
+	bed.mesh=slab
+	bed.material_override=ice
+	bed.position.y=.075
+	bed.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cooler.add_child(bed)
+	var cube:=BoxMesh.new()
+	cube.size=Vector3(.07,.055,.065)
+	var scatter:=MultiMesh.new()
+	scatter.transform_format=MultiMesh.TRANSFORM_3D
+	scatter.mesh=cube
+	scatter.instance_count=34
+	var dice:=RandomNumberGenerator.new()
+	dice.seed=11
+	for i in scatter.instance_count:
+		var turn:=Basis.from_euler(Vector3(dice.randf_range(-.6,.6),dice.randf_range(0,PI),dice.randf_range(-.6,.6))).scaled(Vector3.ONE*dice.randf_range(.7,1.25))
+		scatter.set_instance_transform(i,Transform3D(turn,Vector3(dice.randf_range(-.27,.27),.1+dice.randf_range(0,.03),dice.randf_range(-.15,.15))))
+	var cubes:=MultiMeshInstance3D.new()
+	cubes.multimesh=scatter
+	cubes.material_override=chips
+	cubes.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cooler.add_child(cubes)
 
 func slot(i: int) -> Vector3:
 	return Vector3(-.64+.29*(i%3),.29+.071*floori(i/6.0),.10+.27*(floori(i/3.0)%2))
 
-func add_fish(id: int, age: float, origin: Vector3, animate: bool) -> void:
+func on_ground(i: int) -> bool:
+	return records[i].has("at")
+
+# On the skiff a fish takes the next place on the floor; ashore it lies where it was dropped, turned to yaw.
+func add_fish(id: int, age: float, origin: Vector3, animate: bool, at: Variant = null, yaw := 0.0) -> void:
 	var model: Node3D=spawn_model.call(Catalog.MODELS[id])
 	add_child(model)
 	model.scale=Vector3.ONE*.52
-	var end:=slot(models.size())
+	var record:={"species":id,"age":age}
+	var end:Vector3
+	if at is Vector3:
+		record.at=at
+		record.yaw=yaw
+		model.top_level=true
+		end=at
+		model.rotation=Vector3(PI/2,yaw,0)
+	else:
+		end=slot(models.size()-records.filter(func(r): return r.has("at")).size())
+		model.rotation=Vector3(PI/2,-.34+models.size()%3*.29,0)
 	model.position=end
-	model.rotation=Vector3(PI/2,-.34+models.size()%3*.29,0)
 	models.append(model)
-	records.append({"species":id,"age":age})
+	records.append(record)
 	if animate:
-		var from:=to_local(origin)
+		var from:=origin if at is Vector3 else to_local(origin)
 		var tween:=model.create_tween()
 		model.set_meta("landing",tween)
 		tween.tween_method(func(t: float):
@@ -54,7 +109,8 @@ func add_fish(id: int, age: float, origin: Vector3, animate: bool) -> void:
 func restore(saved: Array) -> void:
 	for entry in saved:
 		if entry is Dictionary and int(entry.get("species",-1)) in range(Catalog.NAMES.size()):
-			add_fish(int(entry.species),maxf(0,entry.get("age",0.0)),Vector3.ZERO,false)
+			var at:Variant=entry.get("at")
+			add_fish(int(entry.species),maxf(0,entry.get("age",0.0)),Vector3.ZERO,false,at if at is Vector3 else null,float(entry.get("yaw",0.0)))
 
 func summary() -> Array:
 	var total:=[0,0,0,0,0,0,0,0]
@@ -68,8 +124,27 @@ func remove_slot(i: int) -> Node3D:
 		landing.kill()
 	models.remove_at(i)
 	records.remove_at(i)
-	for j in range(i,models.size()): models[j].position=slot(j)
+	var k:=0
+	for j in models.size():
+		if on_ground(j): continue
+		if j>=i: models[j].position=slot(k)
+		k+=1
 	return item
+
+# Where a loose fish rests: its place on the floor, or its spot on the ground.
+func rest_place(model: Node3D) -> Vector3:
+	var i:=models.find(model)
+	if i<0: return model.position
+	if on_ground(i): return records[i].at
+	var k:=0
+	for j in i:
+		if not on_ground(j): k+=1
+	return slot(k)
+
+# A fish let go away from the cooler slides back to where it lay.
+func put_back(model: Node3D) -> void:
+	var tween:=model.create_tween()
+	tween.tween_property(model,"position",rest_place(model),.16)
 
 func take_fish(index: int) -> int:
 	if index<0 or index>=models.size(): return -1
@@ -79,10 +154,11 @@ func take_fish(index: int) -> int:
 	model.queue_free()
 	return species
 
-func fish_under_pointer(camera:Camera3D, pointer:Vector2) -> int:
+func fish_under_pointer(camera:Camera3D, pointer:Vector2, reach:Callable) -> int:
 	var nearest:=-1
 	var closest:=INF
 	for i in models.size():
+		if not reach.call(i): continue
 		var pos:=models[i].global_position
 		if camera.is_position_behind(pos): continue
 		var center:=camera.unproject_position(pos)
@@ -102,25 +178,80 @@ func cooler_target(camera:Camera3D) -> Rect2:
 				rect=rect.expand(camera.unproject_position(cooler.to_global(Vector3(x,y,z))))
 	return rect.grow(5)
 
+# A fish let go over the cooler, or clicked, arcs over the rim and down onto the others.
 func settle_fish(id:int, start:Vector3) -> void:
-	close_delay=.65
+	close_delay=.8
+	settling+=1
 	var model:Node3D=spawn_model.call(Catalog.MODELS[id])
 	cooler.add_child(model)
-	model.scale=Vector3.ONE*.41
+	model.scale=Vector3.ONE*.34
 	model.global_position=start
+	var from:=model.position
+	var end:=Vector3(0,.22,0)
+	var hop:=clampf(.18+.1*from.length(),.2,.6)
 	var tween:=model.create_tween()
-	tween.tween_property(model,"position",Vector3(0,.16,0),.24)
-	tween.parallel().tween_property(model,"rotation:x",PI/2,.24)
-	tween.tween_callback(model.queue_free)
+	tween.tween_method(func(t:float):
+		model.position=from.lerp(end,t)+Vector3.UP*sin(PI*t)*hop
+		model.rotation.x=lerpf(model.rotation.x,PI/2,t)
+		,0.,1.,clampf(.24+.06*from.length(),.28,.55))
+	tween.tween_callback(func():
+		model.queue_free()
+		settling-=1)
+
+static func extent(model: Node3D) -> AABB:
+	var box:=AABB()
+	var parts:=model.find_children("*","MeshInstance3D",true,false)
+	if model is MeshInstance3D: parts.append(model)
+	for i in parts.size():
+		var part:MeshInstance3D=parts[i]
+		var b:AABB=model.global_transform.affine_inverse()*part.global_transform*part.get_aabb() if part.is_inside_tree() else part.get_aabb()
+		box=b if i==0 else box.merge(b)
+	return box
+
+# Lay one fish of each kind in the cooler, two to a layer side by side, heads turned opposite ways like a real pile.
+func fill(hold: Array) -> void:
+	if settling>0 or hold==shown: return
+	shown=hold.duplicate()
+	for model in contents: model.queue_free()
+	contents.clear()
+	for id in hold.size():
+		if hold[id]<=0: continue
+		var k:=contents.size()
+		var model:Node3D=spawn_model.call(Catalog.MODELS[id])
+		cooler.add_child(model)
+		var box:=extent(model)
+		var row:=k%2
+		var layer:=floori(k/4.0)
+		var s:=minf(.27,.52/box.size.x)
+		var yaw:=(PI if row==1 else 0.0)+(-.09 if floori(k/2.0)%2==0 else .11)+layer*.22
+		var basis:=Basis.from_euler(Vector3(PI/2,yaw,0)).scaled(Vector3.ONE*s)
+		var center:=Vector3(-.05+.1*(floori(k/2.0)%2),.18+.07*layer,-.075 if row==0 else .075)
+		model.transform=Transform3D(basis,center-basis*box.get_center())
+		model.set_meta("species",id)
+		model.set_meta("center",center)
+		contents.append(model)
+
+# The fish in the open cooler nearest the pointer.
+func content_under_pointer(camera:Camera3D, pointer:Vector2) -> int:
+	var nearest:=-1
+	var closest:=INF
+	for model in contents:
+		var distance:=camera.unproject_position(cooler.to_global(model.get_meta("center"))).distance_to(pointer)
+		if distance<closest:
+			closest=distance
+			nearest=model.get_meta("species")
+	return nearest
 
 func advance(dt: float) -> void:
 	close_delay=maxf(0,close_delay-dt)
-	lid.rotation.x=move_toward(lid.rotation.x,-1.84 if opening or close_delay>0 else 0.0,dt*6)
+	lid.rotation.x=move_toward(lid.rotation.x,-1.84 if opening or close_delay>0 else 0.0,dt*8)
 	for record in records: record.age+=dt
+	# Taking hold of the fish a gull is diving for sends it away; the flock takes it back.
+	if raid_target!=null and raid_target==grabbed: raid_target=null
 	if not is_instance_valid(raid_target) and not is_instance_valid(carried):
-		if records.is_empty() or records[0].age<GULL_DELAY: return
+		if records.is_empty() or records[0].age<GULL_DELAY or models[0]==grabbed: return
 		raid_target=models[0]
-		approach=to_global(Vector3(-6,5,2))
+		approach=raid_target.global_position+Vector3(-6,5,2)
 		raid_time=0
 	raid_time+=dt
 	if is_instance_valid(raid_target):
@@ -131,6 +262,7 @@ func advance(dt: float) -> void:
 			var idx:=models.find(raid_target)
 			var id:=int(records[idx].species)
 			carried=remove_slot(idx)
+			carried.top_level=false
 			carried.reparent(gull)
 			carried.position=Vector3(0,-.19,-.1)
 			raid_target=null

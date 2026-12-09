@@ -36,7 +36,7 @@ func shot(name: String) -> void:
 
 func run() -> void:
 	await frames(5)
-	# Start as a player does, so the mouse is looking around and no cursor hint shows.
+	# Start as a player does.
 	await key(KEY_ENTER)
 	for view in VIEWS:
 		game.day_minutes = view[1]
@@ -80,10 +80,10 @@ func run() -> void:
 	print("views: %d/%d saved to %s" % [saved, VIEWS.size() + 5, out])
 	saved = 0
 	await controls()
-	print("controls: %d/%d checks passed, %d/4 control views saved" % [passed, checks, saved])
+	print("controls: %d/%d checks passed, %d/%d control views saved" % [passed, checks, saved, CONTROL_VIEWS])
 	quit()
 
-# Ashore: the cooler comes along, goes down when the rod comes out, takes shore catches, and goes back on board.
+# Ashore: the cooler comes along, goes down when the rod comes out, and shore catches land beside it.
 func shore() -> void:
 	game.boat.position = game.Harbor.berth(0)
 	game.boat.rotation.y = 0.0
@@ -114,28 +114,46 @@ func shore() -> void:
 	check(game.rod.visible and not game.slots.has(game.COOLER), "the rod should be out and the cooler off the hotbar")
 	await frames(30)
 	await shot("shore_rod")
-	# Land a fish from the shore: it comes to hand, not onto the skiff.
+	# A shore catch drops on the ground beside you, not on the skiff and not into your hand.
 	var on_deck: int = game.deck.records.size()
-	game.target = 2
-	game.prize = game.painted(game.FISH[2], true)
-	game.add_child(game.prize)
-	game.phase = game.Phase.REEL
-	game.land_catch()
-	check(game.deck.records.size() == on_deck and game.pocket[2] == 1, "a shore catch should not go on the skiff")
-	await key(KEY_SPACE)
-	await frames(3)
-	check(game.phase == game.Phase.SAIL and game.equipped() == 2 and not game.rod.visible, "after landing ashore the fish should be in hand")
+	game.camera_distance = .8
+	await wait(.5)
+	await land(2)
+	var last: int = game.deck.records.size() - 1
+	check(game.deck.records.size() == on_deck + 1 and game.deck.on_ground(last) and game.pocket[2] == 0, "a shore catch should land on the ground, not in hand")
+	var spot: Vector3 = game.deck.records[last].at
+	var below: float = game.Harbor.ground(spot, 0)
+	check(game.out_of_view(spot) < .25 and game.behind_you(spot) == 0.0, "the fish should land where the camera sees it, not hidden behind you")
+	check(spot.distance_to(game.walker.position) < 1.6 and below >= 0 and absf(spot.y - below - .07) < .05 and spot.distance_to(cooler.global_position) > .7, "the fish should lie on the ground near you, clear of the cooler (%.2f m away, %.2f m up)" % [spot.distance_to(game.walker.position), spot.y - below])
+	check(game.prize == null and game.phase == game.Phase.SAIL, "the landing should finish with the fish on the ground")
+	await shot("shore_fish")
+	# A click on it puts it in the cooler.
 	var stored: int = game.hold[2]
+	await click(MOUSE_BUTTON_LEFT, screen(game.deck.models[last].global_position))
+	check(game.hold[2] == stored + 1 and game.deck.records.size() == on_deck, "a click on a fish on the ground should put it in the cooler")
+	# Drag the next one in: the lid opens over it, with no box drawn.
+	await land(4)
+	await wait(1.0)
+	last = game.deck.records.size() - 1
+	stored = game.hold[4]
 	var target: Rect2 = game.deck.cooler_target(game.camera)
 	check(target.has_area(), "the cooler on the ground should be on screen")
-	await button(MOUSE_BUTTON_LEFT, true)
-	var to_cooler: Vector2 = target.get_center() - game.pointer
-	for i in 4: await move(to_cooler / 4.0)
+	await drag(screen(game.deck.models[last].global_position), target.get_center())
+	await wait(.4)
+	check(game.dragging and game.deck.opening and game.deck.lid.rotation.x < -1.5, "a fish held over the cooler on the ground should open its lid")
 	await shot("shore_drag")
-	await button(MOUSE_BUTTON_LEFT, false)
-	check(game.hold[2] == stored + 1 and game.pocket[2] == 0, "dragging a shore catch into the ground cooler should store it")
+	await button(MOUSE_BUTTON_LEFT, false, target.get_center())
+	check(game.hold[4] == stored + 1 and game.deck.records.size() == on_deck, "letting go over the ground cooler should store the fish")
+	await wait(1.0)
+	# Open it and take a fish out.
+	await click(MOUSE_BUTTON_LEFT, target.get_center())
+	check(game.cooler_open, "a click on the cooler on the ground should open it")
+	await wait(.5)
+	await shot("shore_open")
+	var kind: int = await take_one()
+	check(kind >= 0 and game.pocket[kind] == 1 and game.equipped() == kind, "a fish should come out of the ground cooler into your hand")
 	await key(KEY_E)
-	check(game.cooler_place == game.Stow.CARRIED and game.equipped() == game.COOLER, "E beside the cooler should pick it up")
+	check(game.cooler_place == game.Stow.CARRIED and game.equipped() == game.COOLER and not game.cooler_open, "E beside the cooler should pick it up")
 	# Leave it on the ground again, then board: it goes back on the skiff.
 	await key(KEY_1 + game.slots.find(game.ROD))
 	await frames(3)
@@ -143,11 +161,34 @@ func shore() -> void:
 	await key(KEY_E)
 	await frames(5)
 	check(not game.walking and game.cooler_place == game.Stow.BOAT and cooler.get_parent() == game.deck and cooler.position == game.deck.COOLER_SPOT, "boarding should bring the cooler back onto the skiff")
-	await settle()
+	game.camera_distance = 1.0
+	game.pocket[kind] = 0
+	game.refresh_slots()
 
-# Scripted input for the mouse look and the things that still need a pointer.
+# Land a fish as the reel does, then let the landing finish.
+func land(kind: int) -> void:
+	game.target = kind
+	game.prize = game.painted(game.FISH[kind], true)
+	game.add_child(game.prize)
+	game.phase = game.Phase.REEL
+	game.land_catch()
+	await key(KEY_SPACE)
+	await wait(1.2)
+
+# Click the first fish lying in the open cooler; returns its kind.
+func take_one() -> int:
+	if game.deck.contents.is_empty(): return -1
+	var model: Node3D = game.deck.contents[0]
+	var kind: int = model.get_meta("species")
+	var before: int = game.hold[kind]
+	await click(MOUSE_BUTTON_LEFT, screen(game.deck.cooler.to_global(model.get_meta("center"))))
+	return kind if game.hold[kind] == before - 1 else -1
+
+# Scripted input for looking around and handling the fish.
+const CONTROL_VIEWS := 7
 var checks := 0
 var passed := 0
+var mouse := Vector2(576, 360)
 
 func check(ok: bool, what: String) -> void:
 	checks += 1
@@ -158,6 +199,12 @@ func send(event: InputEvent) -> void:
 	Input.parse_input_event(event)
 	await frames(3)
 
+func wait(seconds: float) -> void:
+	await create_timer(seconds).timeout
+
+func screen(at: Vector3) -> Vector2:
+	return game.camera.unproject_position(at)
+
 func key(code: Key) -> void:
 	for down in [true, false]:
 		var e := InputEventKey.new()
@@ -167,6 +214,7 @@ func key(code: Key) -> void:
 		await send(e)
 
 func button(index: MouseButton, down: bool, at := Vector2(576, 360)) -> void:
+	mouse = at
 	var e := InputEventMouseButton.new()
 	e.button_index = index
 	e.pressed = down
@@ -179,19 +227,21 @@ func click(index := MOUSE_BUTTON_LEFT, at := Vector2(576, 360)) -> void:
 	await button(index, true, at)
 	await button(index, false, at)
 
-func move(by: Vector2) -> void:
+# Move the mouse to a point, with buttons held as given.
+func move(to: Vector2, held := 0) -> void:
 	var e := InputEventMouseMotion.new()
-	e.relative = by
-	e.screen_relative = by
-	e.position = Vector2(576, 360)
+	e.relative = to - mouse
+	e.screen_relative = to - mouse
+	e.position = to
+	e.global_position = to
+	e.button_mask = held
+	mouse = to
 	await send(e)
 
-# The game ignores movement for a moment after the pointer locks.
-func settle() -> void:
-	await create_timer(.3).timeout
-
-func captured() -> bool:
-	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+# Press at one point and move to another in steps, still holding the left button.
+func drag(from: Vector2, to: Vector2) -> void:
+	await button(MOUSE_BUTTON_LEFT, true, from)
+	for i in 4: await move(from.lerp(to, (i + 1) / 4.0), MOUSE_BUTTON_MASK_LEFT)
 
 func controls() -> void:
 	game.set_ashore(false, game.walker.position)
@@ -203,106 +253,124 @@ func controls() -> void:
 	game.hud.title_open = true
 	await frames(3)
 	await key(KEY_ENTER)
-	check(not game.hud.title_open and captured(), "Play should start with the mouse looking around")
-	# As a browser does: the lock has just taken hold and its first report is a jump.
-	game.look_locked = false
-	await move(Vector2(300, 300))
-	check(game.view_yaw == 0.0, "a jump as the lock takes hold should not turn the view")
-	await settle()
+	check(not game.hud.title_open and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "Play should start with the cursor showing")
+	# Moving the mouse alone leaves the view; holding right click turns it.
 	var yaw: float = game.view_yaw
-	await move(Vector2(100, 0))
-	check(absf(angle_difference(yaw, game.view_yaw) + .6) < .02, "moving the mouse right should turn the view right (turned %.3f)" % angle_difference(yaw, game.view_yaw))
+	await move(Vector2(676, 360))
+	check(game.view_yaw == yaw, "moving the mouse with no button held should not turn the view")
+	await button(MOUSE_BUTTON_RIGHT, true, Vector2(576, 360))
+	await move(Vector2(676, 360), MOUSE_BUTTON_MASK_RIGHT)
+	check(absf(angle_difference(yaw, game.view_yaw) + .6) < .02, "dragging right with right click held should turn the view right (turned %.3f)" % angle_difference(yaw, game.view_yaw))
 	var pitch: float = game.view_pitch
-	await move(Vector2(0, -40))
-	check(game.view_pitch > pitch, "moving the mouse up should raise the view")
-	await key(KEY_J)
-	check(game.hud.show_book and not captured(), "the journal should free the cursor")
+	await move(Vector2(676, 320), MOUSE_BUTTON_MASK_RIGHT)
+	check(game.view_pitch > pitch, "dragging up with right click held should raise the view")
+	await button(MOUSE_BUTTON_RIGHT, false, Vector2(676, 320))
 	yaw = game.view_yaw
-	await move(Vector2(80, 0))
-	check(game.view_yaw == yaw, "the view should hold still while the journal is open")
+	await move(Vector2(776, 320))
+	check(game.view_yaw == yaw, "letting go of right click should stop the turning")
 	await key(KEY_J)
-	check(not game.hud.show_book and captured(), "closing the journal should go back to looking around")
-	await settle()
+	await button(MOUSE_BUTTON_RIGHT, true)
+	await move(Vector2(876, 320), MOUSE_BUTTON_MASK_RIGHT)
+	await button(MOUSE_BUTTON_RIGHT, false)
+	check(game.hud.show_book and game.view_yaw == yaw, "the view should hold still while the journal is open")
 	await key(KEY_J)
-	game.hud.show_book = false
-	await frames(3)
-	check(captured(), "the journal closing on its own should go back to looking around")
-	await key(KEY_M)
-	check(game.hud.chart and captured(), "the chart should keep the mouse looking around")
-	await key(KEY_M)
-	await key(KEY_ESCAPE)
-	check(not captured() and game.look_paused, "Esc should free the cursor")
-	yaw = game.view_yaw
-	await move(Vector2(80, 0))
-	check(game.view_yaw == yaw, "a free cursor should not turn the view")
-	await frames(40)
-	check(game.hud.look_hint, "a free cursor should show the look hint")
-	await key(KEY_W)
-	check(not captured(), "a key should not take the cursor back after Esc")
-	await click()
-	check(captured() and game.phase == game.Phase.SAIL, "a click should go back to looking around without casting")
-	await settle()
-	await frames(40)
-	check(not game.hud.look_hint, "the look hint should go away")
-	# The first click takes the rod out; the next casts toward where the camera faces.
+	# The first click on the water takes the rod out; the next casts where you clicked.
 	game.view_yaw = 0.0
 	game.view_pitch = 0.0
 	game.active_slot = -1
 	game.refresh_slots()
 	await frames(20)
-	await click()
+	var aim: Vector3 = game.boat.position + Vector3(0, 0, -5.5)
+	aim.y = 0.0
+	await click(MOUSE_BUTTON_LEFT, screen(aim))
 	check(game.equipped() == game.ROD and game.phase == game.Phase.SAIL and game.rod.visible, "a click with the rod away should take it out without casting")
-	await click()
+	await click(MOUSE_BUTTON_LEFT, screen(aim))
 	await frames(2)
-	var reach := Vector2(game.cast_at.x - game.boat.position.x, game.cast_at.z - game.boat.position.z)
-	check(game.phase in [game.Phase.CAST, game.Phase.WAIT, game.Phase.BITE] and reach.length() <= 8.01 and reach.normalized().dot(Vector2(0, -1)) > .7, "a click should cast ahead of the camera (phase %d, %s)" % [game.phase, reach])
+	check(game.phase in [game.Phase.CAST, game.Phase.WAIT, game.Phase.BITE] and game.cast_at.distance_to(aim) < .3, "a click on the water should cast there (phase %d, %.2f m off)" % [game.phase, game.cast_at.distance_to(aim)])
 	game.finish("")
 	await frames(5)
-	# A click picks up a loose fish from the deck, the longest-waiting first, before any cast.
-	game.active_slot = game.slots.find(game.ROD)
-	game.refresh_slots()
+	# A right click with the rod out drinks nothing.
+	game.bottles = 2
+	game.thirst = 40.0
+	await click(MOUSE_BUTTON_RIGHT)
+	check(game.bottles == 2, "a right click with the rod in hand should not drink")
+	# A click on a deck fish puts it straight in the cooler.
 	game.deck.add_fish(0, 30.0, game.boat.position, false)
 	game.deck.add_fish(4, 0.0, game.boat.position, false)
 	await frames(5)
-	await click()
-	check(game.pocket[0] == 1 and game.equipped() == 0 and game.deck.records.size() == 1 and game.phase == game.Phase.SAIL, "a click should pick up the fish that has waited longest on the deck")
-	await shot("deck_pickup")
-	# Drag it into the cooler with the cursor hidden.
-	await frames(10)
+	await click(MOUSE_BUTTON_LEFT, screen(game.deck.models[0].global_position))
+	check(game.hold[0] == 1 and game.pocket[0] == 0 and game.deck.records.size() == 1, "a click on a deck fish should put it in the cooler")
+	await wait(.12)
+	check(game.deck.lid.rotation.x < -.3, "the lid should open as the fish drops in")
+	await wait(1.2)
+	check(game.deck.lid.rotation.x == 0.0 and game.deck.contents.size() == 1, "the lid should shut again with the fish inside")
+	# Drag the other one over the cooler: the lid opens and the fish follows the pointer.
 	var target: Rect2 = game.deck.cooler_target(game.camera)
 	check(target.has_area(), "the cooler should be on screen behind the skiff")
-	await button(MOUSE_BUTTON_LEFT, true)
-	check(game.press_item == 0, "pressing while holding a fish should take hold of it")
-	var to_cooler: Vector2 = target.get_center() - game.pointer
-	for i in 4: await move(to_cooler / 4.0)
-	check(game.dragging and game.hud.over_cooler, "dragging should carry the fish over the cooler")
-	await button(MOUSE_BUTTON_LEFT, false)
-	check(game.hold[0] == 1 and game.pocket[0] == 0, "letting go over the cooler should store the fish")
-	check(captured(), "the mouse should still look around after the drag")
-	await click()
-	check(game.pocket[4] == 1 and game.deck.records.is_empty(), "the next click should pick up the other fish")
-	game.pocket[4] = 0
+	var fish: Node3D = game.deck.models[0]
+	await drag(screen(fish.global_position), target.get_center())
+	await wait(.4)
+	check(game.dragging and game.deck.opening and game.deck.lid.rotation.x < -1.5, "a fish held over the cooler should open its lid")
+	check(screen(fish.global_position).distance_to(target.get_center()) < 4, "the fish should follow the pointer")
+	await shot("deck_drag")
+	await button(MOUSE_BUTTON_LEFT, false, target.get_center())
+	check(game.hold[4] == 1 and game.deck.records.is_empty() and not game.dragging, "letting go over the cooler should store the fish")
+	# Let go away from the cooler and the fish goes back where it lay.
+	game.deck.add_fish(3, 0.0, game.boat.position, false)
+	await frames(5)
+	fish = game.deck.models[0]
+	var home: Vector3 = fish.position
+	var from: Vector2 = screen(fish.global_position)
+	await drag(from, from + Vector2(-160, -40))
+	await button(MOUSE_BUTTON_LEFT, false, from + Vector2(-160, -40))
+	await wait(.4)
+	check(game.deck.records.size() == 1 and game.hold[3] == 0 and fish.position.distance_to(home) < .01, "a fish let go away from the cooler should go back on the deck")
+	await key(KEY_R)
+	check(game.hold[3] == 1 and game.deck.records.is_empty(), "R should put the loose fish in the cooler")
+	await wait(1.2)
+	# Open the cooler and take a fish out, then shut it.
+	game.hold[2] = 2
+	game.ui_tick = 0
+	await frames(3)
+	check(game.deck.contents.size() == 4, "the cooler should show one fish of each kind inside (%d)" % game.deck.contents.size())
+	target = game.deck.cooler_target(game.camera)
+	await click(MOUSE_BUTTON_LEFT, target.get_center())
+	check(game.cooler_open, "a click on the cooler should open it")
+	game.camera_distance = .76
+	await wait(.5)
+	check(game.deck.lid.rotation.x < -1.5, "the open cooler's lid should be up")
+	await shot("cooler_open")
+	var kind: int = await take_one()
+	check(kind >= 0 and game.pocket[kind] == 1 and game.equipped() == kind and game.cooler_open, "a click on a fish in the open cooler should take it out into your hand")
+	await click(MOUSE_BUTTON_LEFT, Vector2(576, 120))
+	check(not game.cooler_open and game.phase == game.Phase.SAIL, "a click elsewhere should shut the cooler without casting")
+	game.camera_distance = 1.0
+	await wait(.5)
+	# The fish in hand goes back in with a click, or a drag.
+	await click(MOUSE_BUTTON_LEFT, screen(game.held.global_position))
+	check(game.pocket[kind] == 0 and game.hold[kind] >= 1, "a click on the fish in hand should put it in the cooler")
+	await wait(1.0)
+	target = game.deck.cooler_target(game.camera)
+	await click(MOUSE_BUTTON_LEFT, target.get_center())
+	kind = await take_one()
+	await click(MOUSE_BUTTON_LEFT, Vector2(576, 120))
+	await wait(.5)
+	await drag(screen(game.held.global_position), target.get_center())
+	await button(MOUSE_BUTTON_LEFT, false, target.get_center())
+	check(kind >= 0 and game.pocket[kind] == 0, "dragging the fish in hand to the cooler should store it")
+	# A number key puts the rod away.
+	game.active_slot = game.slots.find(game.ROD)
 	game.refresh_slots()
-	check(not game.rod.visible, "the rod should be put away while a fish is in hand")
-	# A click while holding a fish, without dragging, takes the rod back out.
-	game.pocket[1] = 1
-	game.refresh_slots()
-	game.active_slot = game.slots.find(1)
-	game.refresh_slots()
-	await frames(10)
-	await click()
-	await frames(2)
-	check(game.equipped() == game.ROD and game.pocket[1] == 1, "a click while holding a fish should take the rod out")
-	await key(KEY_2)
+	await key(KEY_1 + posmod(game.slots.find(game.ROD) + 1, 10))
 	check(game.equipped() != game.ROD and not game.rod.visible, "a number key should put the rod away")
-	# Right click eats the bread in hand.
+	# A short right click eats the bread in hand.
 	game.food = 2
 	game.hunger = 40.0
 	game.refresh_slots()
 	game.active_slot = game.slots.find(8)
 	game.refresh_slots()
 	await click(MOUSE_BUTTON_RIGHT)
-	check(game.food == 1, "right click with bread should eat it")
+	check(game.food == 1, "a right click with bread should eat it")
 	await frames(200)
 	await shore()
 	# The cabin keeps its fixed view.
@@ -311,8 +379,9 @@ func controls() -> void:
 	game.enter_home(game.Cabin.ENTRY)
 	await frames(5)
 	yaw = game.view_yaw
-	await move(Vector2(120, 30))
+	await button(MOUSE_BUTTON_RIGHT, true)
+	await move(Vector2(700, 390), MOUSE_BUTTON_MASK_RIGHT)
+	await button(MOUSE_BUTTON_RIGHT, false)
 	check(game.view_yaw == yaw, "the cabin view should not turn")
 	game.leave_home()
 	await frames(5)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
