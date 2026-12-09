@@ -603,6 +603,11 @@ func handle_pointer(event:InputEventMouseButton) -> bool:
 			pointer=camera.unproject_position(held.global_position)
 			press_at=pointer
 			return true
+		# There is no pointer to aim at the deck with, so a click near the skiff picks up a loose fish first:
+		# the one that has waited longest, which a gull would take first. Casting waits until the deck is clear.
+		if not (id>=0 and id<8) and near_skiff() and not deck.records.is_empty():
+			pickup(0)
+			return true
 		return false
 	var slot:=hud.slot_at(hud.get_local_mouse_position())
 	if slot>=0:

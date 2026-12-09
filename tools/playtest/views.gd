@@ -80,7 +80,7 @@ func run() -> void:
 	print("views: %d/%d saved to %s" % [saved, VIEWS.size() + 5, out])
 	saved = 0
 	await controls()
-	print("controls: %d/%d checks passed, %d/3 shore views saved" % [passed, checks, saved])
+	print("controls: %d/%d checks passed, %d/4 control views saved" % [passed, checks, saved])
 	quit()
 
 # Ashore: the cooler comes along, goes down when the rod comes out, takes shore catches, and goes back on board.
@@ -258,11 +258,16 @@ func controls() -> void:
 	check(game.phase in [game.Phase.CAST, game.Phase.WAIT, game.Phase.BITE] and reach.length() <= 8.01 and reach.normalized().dot(Vector2(0, -1)) > .7, "a click should cast ahead of the camera (phase %d, %s)" % [game.phase, reach])
 	game.finish("")
 	await frames(5)
-	# Drag a fish into the cooler with the cursor hidden.
-	game.pocket[0] = 1
+	# A click picks up a loose fish from the deck, the longest-waiting first, before any cast.
+	game.active_slot = game.slots.find(game.ROD)
 	game.refresh_slots()
-	game.active_slot = game.slots.find(0)
-	game.refresh_slots()
+	game.deck.add_fish(0, 30.0, game.boat.position, false)
+	game.deck.add_fish(4, 0.0, game.boat.position, false)
+	await frames(5)
+	await click()
+	check(game.pocket[0] == 1 and game.equipped() == 0 and game.deck.records.size() == 1 and game.phase == game.Phase.SAIL, "a click should pick up the fish that has waited longest on the deck")
+	await shot("deck_pickup")
+	# Drag it into the cooler with the cursor hidden.
 	await frames(10)
 	var target: Rect2 = game.deck.cooler_target(game.camera)
 	check(target.has_area(), "the cooler should be on screen behind the skiff")
@@ -274,6 +279,10 @@ func controls() -> void:
 	await button(MOUSE_BUTTON_LEFT, false)
 	check(game.hold[0] == 1 and game.pocket[0] == 0, "letting go over the cooler should store the fish")
 	check(captured(), "the mouse should still look around after the drag")
+	await click()
+	check(game.pocket[4] == 1 and game.deck.records.is_empty(), "the next click should pick up the other fish")
+	game.pocket[4] = 0
+	game.refresh_slots()
 	check(not game.rod.visible, "the rod should be put away while a fish is in hand")
 	# A click while holding a fish, without dragging, takes the rod back out.
 	game.pocket[1] = 1
