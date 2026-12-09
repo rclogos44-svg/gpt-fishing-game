@@ -17,8 +17,15 @@ var camera := Camera3D.new()
 var frame := Vector3.ZERO
 var view_yaw := 0.0
 var view_pitch := 0.0
-var look_pending := false
-var look_distance := 0.0
+# The mouse turns the camera whenever nothing on screen needs the pointer; Esc frees it until the next click.
+var look_paused := false
+var look_locked := false
+var free_time := 0.0
+var look_asked := -1000
+var look_since := 0
+var was_needed := true
+# Where a fish being dragged is while the cursor is hidden.
+var pointer := Vector2.ZERO
 var camera_distance := 1.0
 var tide := ShaderMaterial.new()
 var hud := HUD.new()
@@ -92,7 +99,7 @@ const NIBBLE = preload("res://assets/audio/bite.wav")
 const CLICK = preload("res://assets/audio/reel.wav")
 const CHIME = preload("res://assets/audio/land.wav")
 # Outdoors the camera sees the far headlands, and far enough to keep the sea floor under the water until it settles.
-const OUTDOOR_FAR := 800.0
+const OUTDOOR_FAR := 1600.0
 const INDOOR_FAR := 185.0
 
 func sound(sample: AudioStream, volume: float) -> void:
@@ -189,7 +196,7 @@ func _ready() -> void:
 		child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# The water lets this floor show through; it must reach past every sight line until the far water settles, or the sea seams where it ends.
 	var floor_mesh := PlaneMesh.new()
-	floor_mesh.size = Vector2(2000,2000)
+	floor_mesh.size = Vector2(3200,3200)
 	mesh_node(self,floor_mesh,paint("347780")).position.y = -18
 	paint("347780").shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var ocean := PlaneMesh.new()
@@ -200,7 +207,7 @@ func _ready() -> void:
 	var surface := mesh_node(self,ocean,tide)
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Calm open water from under the detailed sea out to the horizon, so the far headlands stand in the sea.
-	mesh_node(self,sea_ring(150,1000),tide).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mesh_node(self,sea_ring(150,2000),tide).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var sun := sunlight
 	add_child(sun)
 	sun.rotation_degrees = Vector3(-46,-39,0)
@@ -449,7 +456,7 @@ func sync_hand() -> void:
 		held.visible=true
 		if dragging:
 			var depth:=-camera.to_local(deck.cooler.to_global(Vector3(0,.55,0))).z
-			held.global_position=camera.project_position(get_viewport().get_mouse_position(),maxf(.5,depth))
+			held.global_position=camera.project_position(pointer_position(),maxf(.5,depth))
 	elif is_instance_valid(held): held.hide()
 	if visible_item or inside or use_time>0:
 		rod.hide()
@@ -495,15 +502,24 @@ func drag_motion(pos:Vector2) -> void:
 func handle_pointer(event:InputEventMouseButton) -> bool:
 	if event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
 		if press_item>=0:
-			drop_fish(event.position)
+			if looking() and not dragging:
+				# A click that never moved the fish casts, like any other click while looking around.
+				cancel_drag()
+				cast_at_view()
+			else: drop_fish(pointer_position())
 			return true
 		return false
 	if not event.pressed or not handling(): return false
 	var id:=equipped()
-	if event.button_index==MOUSE_BUTTON_RIGHT and inside and id>=8:
-		supply(id==8)
-		return true
 	if event.button_index!=MOUSE_BUTTON_LEFT: return false
+	if looking():
+		# With the cursor hidden, pressing while holding a fish picks it up to drag from where it is in the hand.
+		if id>=0 and id<8 and near_skiff() and is_instance_valid(held):
+			press_item=id
+			pointer=camera.unproject_position(held.global_position)
+			press_at=pointer
+			return true
+		return false
 	var slot:=hud.slot_at(hud.get_local_mouse_position())
 	if slot>=0:
 		active_slot=slot
@@ -521,6 +537,64 @@ func handle_pointer(event:InputEventMouseButton) -> bool:
 	var index:=deck.fish_under_pointer(camera,event.position)
 	if index>=0: return pickup(index)
 	return false
+
+func looking() -> bool:
+	return Input.mouse_mode==Input.MOUSE_MODE_CAPTURED
+
+# Only the title and the journal are clicked through; everywhere else the mouse looks around.
+func pointer_needed() -> bool:
+	return hud.title_open or hud.show_book
+
+func pointer_position() -> Vector2:
+	return pointer if looking() else get_viewport().get_mouse_position()
+
+# Browsers lock the pointer only in answer to a click or a key, so this is called from input handling.
+func resume_look() -> void:
+	if not pointer_needed() and not look_paused and not looking():
+		look_asked=Time.get_ticks_msec()
+		Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+
+func sync_cursor(dt: float) -> void:
+	var locked:=looking()
+	var needed:=pointer_needed()
+	if needed:
+		if locked: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+		locked=false
+		look_paused=false
+	elif was_needed and Time.get_ticks_msec()-look_asked>500:
+		# The journal closed on its own (a bite was struck): go back to looking around.
+		# A browser grants a lock a moment after it is asked, so a close by key has already asked.
+		resume_look()
+	elif look_locked and not locked:
+		# The browser or the window let go of the pointer (Esc, another tab); wait for a click.
+		look_paused=true
+		cancel_drag()
+	if locked and not look_locked: look_since=Time.get_ticks_msec()
+	look_locked=locked
+	was_needed=needed
+	free_time=0.0 if locked or needed else free_time+dt
+	var hint:=free_time>.4 and not inside
+	if hud.look_hint!=hint:
+		hud.look_hint=hint
+		hud.queue_redraw()
+
+# A click while looking around casts where the camera faces: toward the water under the middle of the screen, within reach.
+func cast_at_view() -> void:
+	if phase!=Phase.SAIL or trading or inside or hud.show_book or hud.chart or use_time>0 or sleep_time>0: return
+	var base:=actor().position
+	var middle:=get_viewport().get_visible_rect().size*.5
+	var reach:=6.5
+	var at:Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(middle),camera.project_ray_normal(middle))
+	if at is Vector3: reach=clampf(Vector2(at.x-base.x,at.z-base.z).length(),3.2,8.0)
+	for turn in [0.0,.35,-.35,.7,-.7]:
+		for distance in [reach,5.5,3.2]:
+			var spot:=Vector3(base.x,0,base.z)+Vector3(0,0,-distance).rotated(Vector3.UP,view_yaw+turn)
+			if Harbor.water(spot):
+				aim_point=spot
+				aimed=true
+				taps=true
+				return
+	taps=true
 
 func deck_changed(message: String) -> void:
 	note=message
@@ -655,25 +729,22 @@ func _input(event: InputEvent) -> void:
 			hud.title_open=false
 			hud.queue_redraw()
 			get_viewport().set_input_as_handled()
+			resume_look()
 		return
-	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT and not inside:
-		if event.pressed:
-			look_pending=not (dragging or trading or hud.show_book or hud.chart)
-			look_distance=0.0
-		else:
-			if look_pending and look_distance<5.0 and handling() and equipped()>=8:
-				supply(equipped()==8)
-			look_pending=false
+	if event is InputEventMouseMotion and looking():
+		# A browser can report one big jump as the lock takes hold, so the first moment of movement is ignored.
+		if not look_locked or Time.get_ticks_msec()-look_since<150: return
+		if press_item>=0:
+			# Holding the button on a fish moves the fish, not the view.
+			pointer=(pointer+event.relative).clamp(Vector2.ZERO,get_viewport().get_visible_rect().size)
+			drag_motion(pointer)
+		elif not inside:
+			view_yaw=wrapf(view_yaw-event.relative.x*.006,-PI,PI)
+			view_pitch=clampf(view_pitch-event.relative.y*.004,-.48,.22)
 		return
-	if event is InputEventMouseMotion and look_pending:
-		if not (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) or inside or trading or hud.show_book or hud.chart:
-			look_pending=false
-		else:
-			look_distance+=event.relative.length()
-			if look_distance>=5.0:
-				view_yaw=wrapf(view_yaw-event.relative.x*.006,-PI,PI)
-				view_pitch=clampf(view_pitch-event.relative.y*.004,-.48,.22)
-			return
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT:
+		if event.pressed and handling() and equipped()>=8: supply(equipped()==8)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_E:
@@ -689,16 +760,28 @@ func _input(event: InputEvent) -> void:
 					active_slot=posmod(event.keycode-KEY_1,10)
 					refresh_slots()
 			KEY_ESCAPE:
+				var busy:=press_item>=0 or trading
 				cancel_drag()
 				trading=false
 				ui_tick=0
+				if looking() and not busy:
+					Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+					look_paused=true
+					look_locked=false
+		resume_look()
 	if event is InputEventMouseMotion:
 		drag_motion(event.position)
 	if event is InputEventMouseButton and handle_pointer(event): return
+	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and not looking() and not pointer_needed():
+		# Any other click with the cursor free goes back to looking around.
+		look_paused=false
+		resume_look()
+		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.BITE:
 			taps=true
-		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(hud.get_local_mouse_position()) and hud.slot_at(hud.get_local_mouse_position())<0:
+		if event.button_index==MOUSE_BUTTON_LEFT and looking(): cast_at_view()
+		elif event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(hud.get_local_mouse_position()) and hud.slot_at(hud.get_local_mouse_position())<0:
 			var at: Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(event.position),camera.project_ray_normal(event.position))
 			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at):
 				aim_point=at
@@ -869,6 +952,7 @@ func idle_prompt() -> void:
 			status("Open water","Space  Cast   ·   Wharf %s, %d m" % [bearing,v.length()])
 
 func _physics_process(dt: float) -> void:
+	sync_cursor(dt)
 	if hud.title_open: return
 	if sleep_time>0: gait.set_shader_parameter("walking",false)
 	clock += dt
@@ -986,7 +1070,7 @@ func _physics_process(dt: float) -> void:
 		line_mesh.show()
 		draw_cord(line_mesh,actor().to_global(tip),actor().to_global(tip+Vector3(.02,-.46,.02)),Vector3.RIGHT*.018,.009)
 	sync_hand()
-	if dragging: drag_motion(get_viewport().get_mouse_position())
+	if dragging: drag_motion(pointer_position())
 	tide.set_shader_parameter("boat_xz",Vector2(boat.position.x,boat.position.z))
 	tide.set_shader_parameter("heading",Vector2(cos(boat.rotation.y),-sin(boat.rotation.y)))
 	tide.set_shader_parameter("speed",speed)

@@ -9,5 +9,5 @@ vec3 horizon_color(){
 }
 // Clear near the harbor, thickening with ground distance from the camera.
 float air(float ground_distance){
-	return 1.-exp(-max(ground_distance-45.,0.)/260.);
+	return 1.-exp(-max(ground_distance-75.,0.)/420.);
 }

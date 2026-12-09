@@ -5,6 +5,7 @@ var sans := preload("res://assets/type/LiberationSans-Regular.ttf")
 const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
 var can_consume:=false
+var look_hint:=false
 var title_open:=true
 var selected:=0
 var slots: Array=[]
@@ -102,6 +103,7 @@ func _draw() -> void:
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
 	ink("%d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
+	ink("J",journal_rect.position+Vector2(5,13),11,GOLD)
 	draw_hotbar()
 	if reel.active: draw_reel()
 	if show_book and not shop: draw_items()
@@ -189,6 +191,10 @@ func draw_hotbar() -> void:
 		var tip:=slot_rect(active_slot).get_center()-Vector2(36,55)
 		panel(Rect2(tip,Vector2(72,24)),INK,6)
 		draw_string(sans,tip+Vector2(0,17),"F  Eat" if slots[active_slot]==8 else "G  Drink",HORIZONTAL_ALIGNMENT_CENTER,72,14,PAPER)
+	if look_hint and not shop:
+		var hint:=Rect2(size*.5-Vector2(82,13),Vector2(164,26))
+		panel(hint,INK,6)
+		draw_string(sans,hint.position+Vector2(0,18),"Click to look around",HORIZONTAL_ALIGNMENT_CENTER,hint.size.x,14,PAPER)
 	if drag_item>=0:
 		if drop_target.has_area():
 			draw_rect(drop_target,GOLD if over_cooler else Color("#f9e4bd"),false,2)
@@ -235,7 +241,8 @@ func _input(event: InputEvent) -> void:
 				chart=false
 				show_book=false
 		queue_redraw()
-	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+	# While the mouse looks around, the cursor is hidden and clicks belong to the game.
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed and Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED:
 		var p:=get_local_mouse_position()
 		if journal_rect.has_point(p):
 			show_book=not show_book

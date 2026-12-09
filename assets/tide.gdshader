@@ -19,8 +19,10 @@ void fragment(){
 	float t=mod(TIME,900.);
 	float far_view=distance(p,CAMERA_POSITION_WORLD.xz);
 	// Far water loses its texture: glints and ripples go first, then swell, shallows and what shows through settle into one calm colour, so distant land rests on open sea.
-	float calm=1.-smoothstep(22.,64.,far_view);
-	float settle=smoothstep(34.,95.,far_view);
+	float calm=1.-smoothstep(30.,90.,far_view);
+	// Glints shrink below a pixel first and would only shimmer, so they go sooner than the swell.
+	float sparkle=1.-smoothstep(24.,66.,far_view);
+	float settle=smoothstep(48.,135.,far_view);
 	vec2 q=p+vec2(.35*sin(p.y*.48+t*.38),.12*sin(p.x*1.2+t*.68));
 	float swell=noise2(q*.24+vec2(.04*t,0.));
 	float longwave=noise2(q*vec2(.57,3.7)-vec2(.14*t,.33*t));
@@ -38,7 +40,7 @@ void fragment(){
 	sea=mix(below,sea,mix(.44,.78,smoothstep(1.5,3.4,school))+.035*small);
 	float crest=smoothstep(.694,.717,longwave*.79+small*.21)*(1.-smoothstep(.72,.81,longwave*.79+small*.21));
 	float glint=smoothstep(.69,.82,small)*smoothstep(.42,.72,longwave);
-	sea+=vec3(.28,.27,.20)*(crest*.66+glint*.57)*calm;
+	sea+=vec3(.28,.27,.20)*(crest*.66+glint*.57)*sparkle;
 	float beach=1.-smoothstep(.025,.15,abs(fract((d+.17*sin(t+p.x)+swell*.7)*1.22-t*.25)-.50));
 	sea=mix(sea,vec3(.83,.90,.77),beach*(1.-smoothstep(-.2,1.35,d))*.8);
 	vec2 rel=p-boat_xz;
@@ -63,6 +65,6 @@ void fragment(){
 	sea=mix(sea,open_sea,settle);
 	vec3 near_water=sea*mix(vec3(.25,.38,.57),vec3(1.),daylight)+vec3(.12,.05,.02)*dusk;
 	// Seen at a low angle, water mirrors more of the sky, so the calm far sea brightens toward the horizon where its glints are gone.
-	near_water=mix(near_water,horizon_color(),.38*smoothstep(20.,150.,far_view));
+	near_water=mix(near_water,horizon_color(),.38*smoothstep(30.,220.,far_view));
 	ALBEDO=mix(near_water,horizon_color(),air(far_view));
 }
