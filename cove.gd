@@ -33,6 +33,9 @@ var look_distance := 0.0
 # Where the mouse last was.
 var mouse_at := Vector2.ZERO
 var camera_distance := 1.0
+const STEP_UP := .65
+var step_lift := 0.0
+var camera_pull := 1.0
 var tide := ShaderMaterial.new()
 var hud := HUD.new()
 var float_body := Node3D.new()
@@ -85,6 +88,15 @@ var sunlight := DirectionalLight3D.new()
 const Cabin = preload("res://cabin.gd")
 var cabin := Cabin.new()
 var inside := false
+# The tackle shop's room. Inside it `inside` is true as well, so the rod and the boat stay out of reach.
+const TackleRoom = preload("res://tackle_room.gd")
+var tackle_room := TackleRoom.new()
+var in_tackle := false
+var tackle_door: Node3D
+var through_door := false
+var card_item := -1
+# The fish buyer at the fish house, under the canopy beside the bench.
+const BUYER := Vector3(62.3,1.7,-71.0)
 var deck:=preload("res://boat_deck.gd").new()
 var companion:=Node3D.new()
 var cat_awake:Node3D
@@ -112,6 +124,10 @@ var outdoor_environment: Environment
 var sky_mat := ShaderMaterial.new()
 var gait := ShaderMaterial.new()
 var lamps: Array[MeshInstance3D] = []
+# Townsfolk in the square: [node, radius, speed, angle] for those strolling round the fountain.
+var strollers: Array = []
+var stroll_paint := ShaderMaterial.new()
+const SQUARE_CENTER := Vector3(66,1.7,-93)
 var market_message := ""
 var logbook := ConfigFile.new()
 var clock := 0.0
@@ -216,9 +232,12 @@ func _ready() -> void:
 	add_child(audio)
 	add_child(cabin)
 	cabin.hide()
+	add_child(tackle_room)
+	tackle_room.hide()
 	var coast := painted(LAND)
 	add_child(coast)
 	coast.scale = Harbor.SCALE
+	camera_solid(coast)
 	var mirrored: Node3D = painted(LAND)
 	add_child(mirrored)
 	mirrored.scale = Harbor.SCALE*Vector3(1,-1,1)
@@ -407,7 +426,7 @@ func save_game() -> void:
 		logbook.set_value("pocket",SPECIES[i],pocket[i])
 		logbook.set_value("scaled",SPECIES[i],scaled[i])
 		logbook.set_value("fillets",SPECIES[i],fillets[i])
-	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY,"item_kinds":KINDS,"gear":{"baits_owned":baits_owned,"bait":bait,"coolers_owned":coolers_owned,"cooler":cooler_kind,"boats_owned":boats_owned,"boat":boat_kind}}
+	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":(Harbor.TACKLE if in_tackle else Harbor.HOME) if inside else walker.position,"indoors":inside and not in_tackle,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY,"item_kinds":KINDS,"gear":{"baits_owned":baits_owned,"bait":bait,"coolers_owned":coolers_owned,"cooler":cooler_kind,"boats_owned":boats_owned,"boat":boat_kind}}
 	for key in state: logbook.set_value("harbor",key,state[key])
 	logbook.save("user://journal.cfg")
 
@@ -424,13 +443,13 @@ func update_world(dt: float) -> void:
 	ui_tick=.20
 	var daylight := smoothstep(-.28,.27,sin((day_minutes-360)*TAU/1440))
 	var dusk := (1.0-absf(2.0*daylight-1.0))
-	for mat in [sky_mat,tide,gait,seated_paint,mat_cache["boat_paint"],mat_cache["fish_paint"]]:
+	for mat in [sky_mat,tide,gait,stroll_paint,seated_paint,mat_cache["boat_paint"],mat_cache["fish_paint"]]:
 		mat.set_shader_parameter("daylight",daylight)
 		mat.set_shader_parameter("dusk",dusk)
 	for lamp in lamps: lamp.visible=daylight<.48
 	sunlight.light_energy=.15+.85*daylight
 	outdoor_environment.ambient_light_energy=.34+.41*daylight
-	hud.player_pos=Vector2(Harbor.HOME.x,Harbor.HOME.z) if inside else Vector2(actor().position.x,actor().position.z)
+	hud.player_pos=Vector2(Harbor.TACKLE.x,Harbor.TACKLE.z) if in_tackle else Vector2(Harbor.HOME.x,Harbor.HOME.z) if inside else Vector2(actor().position.x,actor().position.z)
 	if inside: gait.set_shader_parameter("daylight",1.0)
 	hud.time_text="%02d:%02d" % [int(day_minutes)/60,int(day_minutes)%60]
 	hud.money=money
@@ -449,6 +468,8 @@ func update_world(dt: float) -> void:
 	hud.room=Catalog.COOLER_ROOM[cooler_kind]
 	hud.cooler_kind=cooler_kind
 	hud.e_cue=e_ready()
+	hud.card=card_text()
+	hud.coins_text="%d coins" % money
 	hud.q_cue=walking and not inside and cooler_place==Stow.CARRIED and phase==Phase.SAIL and not cleaning.active
 	hud.load=cooler_load()
 	deck.fill(hold,scaled,fillets)
@@ -814,6 +835,8 @@ func shop_rows() -> Array:
 			rows=[["Sell cooler fish","+%d coins" % cargo_value()],["Buy bread","4 coins"],["Buy drinking water","3 coins"]]
 		"fishhouse":
 			rows=[["Clean a fish","Scale and fillet"],["Sell cooler fish","+%d coins" % cargo_value()]]
+		"buyer":
+			rows=[["Sell your fish and fillets","+%d coins" % cargo_value()]]
 		"boatyard":
 			for k in Catalog.BOATS.size():
 				var label:String=Catalog.BOATS[k]
@@ -833,7 +856,7 @@ func shop_rows() -> Array:
 	return rows
 
 func shop_title() -> String:
-	return {"market":"Dale’s fish market","fishhouse":"Brindlemouth fish house","boatyard":"Brindlemouth boatyard","tackle":"Tackle & bait"}.get(shop,"")
+	return {"market":"Dale’s fish market","fishhouse":"Brindlemouth fish house","buyer":"The fish buyer","boatyard":"Brindlemouth boatyard","tackle":"Tackle & bait"}.get(shop,"")
 
 func open_shop(which:String, greeting:String) -> void:
 	shop=which
@@ -870,6 +893,30 @@ func start_cleaning() -> void:
 	cancel_drag()
 	cleaning.begin()
 
+# Buying, or putting on, bait `row` (0-2), or a cooler (3 the tin-lined, 4 the ice chest).
+func tackle_deal(row: int) -> void:
+	if row>=0 and row<Catalog.BAITS.size():
+		if not baits_owned[row]:
+			if not pay(Catalog.BAIT_PRICE[row]): return
+			baits_owned[row]=true
+			bait=row
+			market_message="%s on the hook. It never runs out." % Catalog.BAITS[row]
+		else:
+			bait=-1 if bait==row else row
+			market_message=("%s on the hook." % Catalog.BAITS[row]) if bait==row else "No bait: the common fish bite more."
+	elif row>=Catalog.BAITS.size() and row<Catalog.BAITS.size()+Catalog.COOLERS.size()-1:
+		var k:=row-Catalog.BAITS.size()+1
+		if cooler_kind==k: return
+		if not coolers_owned[k]:
+			if not pay(Catalog.COOLER_PRICE[k]): return
+			coolers_owned[k]=true
+		if cooler_load()>Catalog.COOLER_ROOM[k]:
+			market_message="Your catch won't fit in it."
+			return
+		set_cooler(k)
+		market_message="Your fish are packed in the %s." % Catalog.COOLERS[k].to_lower()
+	ui_tick=0
+
 func trade(choice: int) -> void:
 	if not trading: return
 	var row:=choice-1
@@ -894,27 +941,9 @@ func trade(choice: int) -> void:
 				market_message="The %s is yours. She's tied up at the jetty." % Catalog.BOATS[row]
 			else: market_message="The %s is waiting at the jetty." % Catalog.BOATS[row]
 			set_boat(row)
-		"tackle":
-			if row>=0 and row<Catalog.BAITS.size():
-				if not baits_owned[row]:
-					if not pay(Catalog.BAIT_PRICE[row]): return
-					baits_owned[row]=true
-					bait=row
-					market_message="%s on the hook. It never runs out." % Catalog.BAITS[row]
-				else:
-					bait=-1 if bait==row else row
-					market_message=("%s on the hook." % Catalog.BAITS[row]) if bait==row else "No bait: the common fish bite more."
-			elif row>=Catalog.BAITS.size() and row<Catalog.BAITS.size()+Catalog.COOLERS.size()-1:
-				var k:=row-Catalog.BAITS.size()+1
-				if cooler_kind==k: return
-				if not coolers_owned[k]:
-					if not pay(Catalog.COOLER_PRICE[k]): return
-					coolers_owned[k]=true
-				if cooler_load()>Catalog.COOLER_ROOM[k]:
-					market_message="Your catch won't fit in it."
-					return
-				set_cooler(k)
-				market_message="Your fish are packed in the %s." % Catalog.COOLERS[k].to_lower()
+		"tackle": tackle_deal(row)
+		"buyer":
+			if choice==1: sell_catch()
 	ui_tick=0
 	save_game()
 
@@ -946,6 +975,7 @@ func set_boat(k:int) -> void:
 func build_town() -> void:
 	var town:=painted(preload("res://assets/brindlemouth.glb"))
 	add_child(town)
+	camera_solid(town)
 	for k in BOAT_MODELS.size():
 		var spare:=painted(BOAT_MODELS[k])
 		add_child(spare)
@@ -953,7 +983,7 @@ func build_town() -> void:
 		spare.rotation.y=PI/2
 		moored.append(spare)
 	var serif:=preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
-	for sign in [["BOATYARD",Vector3(46,5.82,-72.55),70,"#ffe2a0"],["FISH HOUSE",Vector3(59,4.2,-69.45),50,"#ffe2a0"],["Tackle & Bait",Vector3(72,4.55,-72.6),62,"#ffe2a0"],["The Gull & Anchor",Vector3(79.25,4.55,-72.6),46,"#ffe2a0"]]:
+	for sign in [["BOATYARD",Vector3(46,5.82,-72.55),70,"#ffe2a0"],["FISH HOUSE",Vector3(59,4.2,-70.03),50,"#ffe2a0"],["Tackle & Bait",Vector3(72,4.55,-72.6),62,"#ffe2a0"],["The Gull & Anchor",Vector3(79.25,4.55,-72.6),46,"#ffe2a0"]]:
 		var label:=Label3D.new()
 		label.text=sign[0]
 		label.font=serif
@@ -987,6 +1017,51 @@ func build_town() -> void:
 		spray.mesh=drop
 	for at in Harbor.TOWN_SURFACE.data.lamps:
 		lamps.append(bead(self,Vector3(at[0],at[1],at[2]),Vector3(.12,.16,.12),"ffd68d"))
+	add_townsfolk()
+	var hinge: Array=Harbor.TOWN_SURFACE.data.tackle_door
+	tackle_door=painted(preload("res://assets/tackle_door.glb"))
+	add_child(tackle_door)
+	tackle_door.position=Vector3(hinge[0],hinge[1],hinge[2])
+	camera_solid(tackle_door)
+
+func add_townsfolk() -> void:
+	stroll_paint=mat_cache["boat_paint"].duplicate()
+	stroll_paint.set_shader_parameter("walking",true)
+	var folk := {}
+	for name in ["fisherman","stall_lady","baker","child","lady","gentleman"]:
+		folk[name]=load("res://assets/folk_%s.glb" % name)
+	# Keepers behind the booth counters, facing the fountain (the puppet booth's puppeteer stays hidden).
+	for keeper in [["stall_lady",1.05],["baker",2.05],["fisherman",4.23],["stall_lady",5.23]]:
+		var a: float=keeper[1]
+		stand(folk[keeper[0]],SQUARE_CENTER+Vector3(sin(a),0,cos(a))*7.75,SQUARE_CENTER)
+	# A child waving at the fountain, and a fisherman by the lane's mouth having a look at the sky.
+	stand(folk["child"],SQUARE_CENTER+Vector3(-2.6,0,1.9),SQUARE_CENTER+Vector3(0,0,6),.58)
+	stand(folk["fisherman"],SQUARE_CENTER+Vector3(2.4,0,9.6),SQUARE_CENTER+Vector3(-3,0,4))
+	# The fish buyer in a striped apron and a boater, at the fish house.
+	stand(folk["baker"],BUYER,BUYER+Vector3(0,0,4))
+	# People strolling round the fountain at their own pace, between the basin and the booths.
+	for walker_kind in [["lady",4.4,.16,0.0],["gentleman",4.9,-.13,2.2],["lady",5.2,.11,4.1]]:
+		var person:=stand(folk[walker_kind[0]],SQUARE_CENTER,SQUARE_CENTER)
+		for part in person.find_children("*","MeshInstance3D",true,false):
+			part.material_override=stroll_paint
+		strollers.append([person,walker_kind[1],walker_kind[2],walker_kind[3]])
+	animate_townsfolk(0.0)
+
+func stand(scene: PackedScene, at: Vector3, facing: Vector3, size := .72) -> Node3D:
+	var person:=painted(scene)
+	add_child(person)
+	person.position=at
+	person.scale=Vector3.ONE*size
+	person.rotation.y=atan2(facing.x-at.x,facing.z-at.z)
+	return person
+
+func animate_townsfolk(dt: float) -> void:
+	for s in strollers:
+		s[3]=fposmod(s[3]+s[2]*dt,TAU)
+		var person: Node3D=s[0]
+		person.position=SQUARE_CENTER+Vector3(sin(s[3]),0,cos(s[3]))*s[1]
+		# Facing along the circle, the way they're walking.
+		person.rotation.y=s[3]+(PI/2 if s[2]>0 else -PI/2)
 
 func set_ashore(value: bool, feet: Vector3) -> void:
 	walking=value
@@ -1024,6 +1099,110 @@ func enter_home(local_feet: Vector3) -> void:
 	camera.look_at(Cabin.ORIGIN+Vector3(0,.74,0))
 	gait.set_shader_parameter("daylight",1.0)
 
+# E at the tackle shop: the door swings in, you walk through it, and you're inside.
+func enter_tackle() -> void:
+	through_door=true
+	cancel_drag()
+	var hinge:=tackle_door.position
+	var mouth:=Vector3(hinge.x+.56,1.7,-72.35)
+	var lobby:=Vector3(hinge.x+.56,1.7,-73.75)
+	walker.rotation.y=atan2(mouth.x-walker.position.x,mouth.z-walker.position.z)
+	var go:=create_tween()
+	go.tween_property(tackle_door,"rotation:y",1.5,.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	go.parallel().tween_property(walker,"position",mouth,.3)
+	go.tween_property(walker,"rotation:y",PI,.08)
+	go.tween_property(walker,"position",lobby,.32)
+	go.tween_callback(arrive_in_tackle)
+	go.tween_property(tackle_door,"rotation:y",0.0,.3)
+
+func arrive_in_tackle() -> void:
+	in_tackle=true
+	inside=true
+	card_item=-1
+	note=""
+	if cooler_place==Stow.CARRIED: deck.cooler.hide()
+	walker.position=TackleRoom.ORIGIN+TackleRoom.DOOR
+	walker.rotation.y=PI
+	rod.hide()
+	line_mesh.hide()
+	camera.environment=tackle_room.ambience
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.far=INDOOR_FAR
+	tackle_room.show()
+	camera.size=6.3
+	camera.position=TackleRoom.ORIGIN+Vector3(2.1,4.55,6.60)
+	camera.look_at(TackleRoom.ORIGIN+Vector3(0,.74,0))
+	gait.set_shader_parameter("daylight",1.0)
+	market_message="Bait that lasts, and coolers that hold more."
+	var step_in:=create_tween()
+	step_in.tween_property(walker,"position",TackleRoom.ORIGIN+TackleRoom.ENTRY,.3)
+	step_in.tween_callback(func(): through_door=false)
+	ui_tick=0
+
+func leave_tackle() -> void:
+	through_door=true
+	card_item=-1
+	var out:=create_tween()
+	walker.rotation.y=0.0
+	out.tween_property(walker,"position",TackleRoom.ORIGIN+TackleRoom.DOOR+Vector3(0,0,.2),.22)
+	out.tween_callback(step_out_of_tackle)
+
+func step_out_of_tackle() -> void:
+	in_tackle=false
+	inside=false
+	tackle_room.hide()
+	if cooler_place==Stow.CARRIED: deck.cooler.show()
+	rod.show()
+	camera.environment=outdoor_environment
+	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	camera.far=OUTDOOR_FAR
+	var hinge:=tackle_door.position
+	walker.position=Vector3(hinge.x+.56,1.7,-73.75)
+	walker.rotation.y=0.0
+	frame=Vector3(walker.position.x,1.7,-71.6)
+	camera_pull=1.0
+	update_camera(1.0)
+	var go:=create_tween()
+	go.tween_property(tackle_door,"rotation:y",1.5,.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	go.parallel().tween_property(walker,"position",Vector3(hinge.x+.56,1.7,-71.5),.5).set_delay(.08)
+	go.tween_property(tackle_door,"rotation:y",0.0,.3)
+	go.parallel().tween_callback(func(): through_door=false)
+	ui_tick=0
+
+# Clicking a bait or a cooler in the shop shows its card; the card's button buys it or puts it to use.
+func pick_display(screen: Vector2) -> void:
+	var item:=tackle_room.item_at(camera,screen)
+	if item>=0:
+		card_item=item
+		market_message=""
+	ui_tick=0
+
+func card_pressed() -> void:
+	if card_item<0: return
+	tackle_deal(card_item)
+	ui_tick=0
+
+func card_text() -> Dictionary:
+	if card_item<0: return {}
+	var lines:=[]
+	var button:=""
+	var title:=""
+	if card_item<Catalog.BAITS.size():
+		var k:=card_item
+		title=Catalog.BAITS[k]
+		lines=["Luck  ×%.2f" % Catalog.BAIT_LUCK[k],["Rare fish bite a little more often.","Rare fish bite much more often.","The rarest fish come looking for it."][k],"Never runs out: buy it once, keep it for good.","Take it off to fish for the common ones (B swaps)."]
+		if not baits_owned[k]: button="Buy  ·  %d coins" % Catalog.BAIT_PRICE[k]
+		elif bait==k: button="Take it off the hook"
+		else: button="Put it on the hook"
+	else:
+		var k:=card_item-Catalog.BAITS.size()+1
+		title=Catalog.COOLERS[k]
+		lines=["Holds %d fish" % Catalog.COOLER_ROOM[k],"Yours holds %d now." % Catalog.COOLER_ROOM[cooler_kind],["","Tin-lined: the ice keeps longer at sea.","Packed with ice, for the big trips."][k],"Your catch moves over when you switch."]
+		if cooler_kind==k: button=""
+		elif coolers_owned[k]: button="Use this cooler"
+		else: button="Buy  ·  %d coins" % Catalog.COOLER_PRICE[k]
+	return {"title":title,"lines":lines,"button":button,"note":market_message,"owned":"In use" if button=="" else ""}
+
 func leave_home() -> void:
 	inside=false
 	note=""
@@ -1038,8 +1217,11 @@ func leave_home() -> void:
 	update_camera(1.0)
 
 func interact() -> void:
-	if phase!=Phase.SAIL or sleep_time>0 or use_time>0: return
-	if inside:
+	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or through_door: return
+	if in_tackle:
+		if card_item>=0: card_item=-1
+		elif TackleRoom.at_door(walker.position-TackleRoom.ORIGIN): leave_tackle()
+	elif inside:
 		var local_feet:=walker.position-Cabin.ORIGIN
 		if local_feet.z>1.04:
 			leave_home()
@@ -1071,7 +1253,9 @@ func interact() -> void:
 	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BOATYARD)<3.0:
 		open_shop("boatyard","Sound boats, built on this quay.")
 	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0:
-		open_shop("tackle","Bait that lasts, and coolers that hold more.")
+		enter_tackle()
+	elif island==Harbor.TOWN and walker.position.distance_to(BUYER)<2.4:
+		open_shop("buyer","Fresh fish and good fillets, paid in coin.")
 	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BENCH)<2.6:
 		open_shop("fishhouse","Scale it, fillet it, and it sells for more.")
 	elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5:
@@ -1086,7 +1270,8 @@ func can_board() -> bool:
 
 # Whether E does something right now, for the small [E] cue by the hotbar.
 func e_ready() -> bool:
-	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or cleaning.active or hud.show_book: return false
+	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or cleaning.active or hud.show_book or through_door: return false
+	if in_tackle: return card_item>=0 or TackleRoom.at_door(walker.position-TackleRoom.ORIGIN)
 	if inside:
 		var local_feet:=walker.position-Cabin.ORIGIN
 		return local_feet.z>1.04 or Cabin.beside_bed(local_feet)
@@ -1098,8 +1283,45 @@ func e_ready() -> bool:
 	if cooler_place==Stow.GROUND and walker.position.distance_to(deck.cooler.global_position)<1.9: return true
 	if can_board(): return true
 	if island==0: return walker.position.distance_to(Harbor.MARKET)<3.2 or walker.position.distance_to(Harbor.HOME)<2.5
-	if island==Harbor.TOWN: return walker.position.distance_to(Harbor.BOATYARD)<3.0 or walker.position.distance_to(Harbor.TACKLE)<3.0 or walker.position.distance_to(Harbor.BENCH)<2.6
+	if island==Harbor.TOWN: return walker.position.distance_to(Harbor.BOATYARD)<3.0 or walker.position.distance_to(Harbor.TACKLE)<3.0 or walker.position.distance_to(Harbor.BENCH)<2.6 or walker.position.distance_to(BUYER)<2.4
 	return false
+
+# The land and buildings, as solid shapes the camera bumps into (nothing else collides with them).
+func camera_solid(model: Node3D) -> void:
+	var body:=StaticBody3D.new()
+	body.collision_layer=2
+	body.collision_mask=0
+	add_child(body)
+	for item in model.find_children("*","MeshInstance3D",true,false):
+		var mesh: Mesh=item.mesh
+		var faces:=mesh.get_faces()
+		var shift: Transform3D=item.global_transform
+		for i in faces.size(): faces[i]=shift*faces[i]
+		var shape:=ConcavePolygonShape3D.new()
+		shape.backface_collision=true
+		shape.set_faces(faces)
+		var holder:=CollisionShape3D.new()
+		holder.shape=shape
+		body.add_child(holder)
+
+var camera_probe := SphereShape3D.new()
+# Pulls the camera in front of anything solid between the player's head and where the camera wants to be,
+# snapping in at once and easing back out, so it never sits inside a wall or a hill.
+func keep_camera_clear(pivot: Vector3, eye: Vector3, dt: float) -> Vector3:
+	var space:=get_world_3d().direct_space_state
+	camera_probe.radius=.24
+	var query:=PhysicsShapeQueryParameters3D.new()
+	query.shape=camera_probe
+	query.collision_mask=2
+	query.transform=Transform3D(Basis(),pivot)
+	query.motion=eye-pivot
+	var fraction:=1.0
+	if space:
+		fraction=space.cast_motion(query)[0]
+		# Starting already touching something (pressed against a wall) tells us nothing: keep the full view.
+		if fraction<=0.0: fraction=1.0
+	camera_pull=fraction if fraction<camera_pull else move_toward(camera_pull,fraction,dt*1.6)
+	return pivot.lerp(eye,camera_pull)
 
 func update_camera(dt: float) -> void:
 	if inside or cleaning.active: return
@@ -1126,6 +1348,8 @@ func update_camera(dt: float) -> void:
 		if feet.distance_to(square)<12.5 and e2.distance_to(square)>11.0 and not lane:
 			e2=square+(e2-square).limit_length(11.0)
 			eye=Vector3(e2.x,eye.y,e2.y)
+	if cooler_focus<.5:
+		eye=keep_camera_clear(actor().position+Vector3(0,1.15,0),eye,dt)
 	camera.position = eye
 	camera.look_at(aim)
 
@@ -1189,11 +1413,15 @@ func _input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				cancel_drag()
 				shop=""
+				card_item=-1
 				cooler_open=false
 				ui_tick=0
 	if event is InputEventMouseMotion:
 		drag_motion(event.position)
 	if event is InputEventMouseButton and handle_pointer(event): return
+	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and in_tackle and not through_door and hud.slot_at(event.position)<0:
+		pick_display(event.position)
+		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.BITE:
 			taps=true
@@ -1366,6 +1594,9 @@ func near_moored(p: Vector3) -> bool:
 	return false
 
 func walk(dt: float) -> void:
+	if through_door:
+		gait.set_shader_parameter("walking",true)
+		return
 	gait.set_shader_parameter("walking",false)
 	if trading or sleep_time>0: return
 	var axis := movement()
@@ -1373,15 +1604,38 @@ func walk(dt: float) -> void:
 	gait.set_shader_parameter("walking",true)
 	if inside: axis=axis.rotated(-atan2(2.1,6.60))
 	var step := axis*dt*(2.45 if minf(hunger,thirst)<12 else 3.30)
-	for delta in [Vector3(step.x,0,0),Vector3(0,0,step.y)]:
-		var p: Vector3=walker.position+delta
-		if inside:
-			if Cabin.walkable(p-Cabin.ORIGIN): walker.position=p
-			continue
-		var y := Harbor.ground(p,island)
-		if y>=0: walker.position=Vector3(p.x,y,p.z)
+	var full:=Vector3(step.x,0,step.y)
+	if inside:
+		for delta in [Vector3(step.x,0,0),Vector3(0,0,step.y)]:
+			var p: Vector3=walker.position+delta
+			if TackleRoom.walkable(p-TackleRoom.ORIGIN) if in_tackle else Cabin.walkable(p-Cabin.ORIGIN): walker.position=p
+	elif not stride(full):
+		# Blocked straight ahead: slide along whatever is in the way.
+		stride(Vector3(step.x,0,0))
+		stride(Vector3(0,0,step.y))
 	walker.rotation.y=lerp_angle(walker.rotation.y,atan2(axis.x,axis.y),1-exp(-dt*10))
-	walker.get_child(0).position.y=.055*absf(sin(clock*10))
+
+# One step over the ground. Curbs, steps and slopes are taken in stride: the feet follow the ground's
+# height, and the body eases up or down onto it so a curb is a little hop, not a snag.
+func stride(delta: Vector3) -> bool:
+	if delta.length()<.0001: return false
+	var p: Vector3=walker.position+delta
+	var y := Harbor.ground(p,island)
+	if y<0:
+		# A thin seam between two walkable pieces (a kerb edge, a plank join): look just past it.
+		var past: Vector3=p+delta.normalized()*.22
+		var beyond := Harbor.ground(past,island)
+		if beyond<0 or absf(beyond-walker.position.y)>STEP_UP: return false
+		y=beyond
+	if y-walker.position.y>STEP_UP: return false
+	step_lift=clampf(step_lift+walker.position.y-y,-.8,.8)
+	walker.position=Vector3(p.x,y,p.z)
+	return true
+
+func ease_steps(dt: float) -> void:
+	step_lift=move_toward(step_lift*exp(-dt*12),0.0,dt*.4)
+	var bob:=.055*absf(sin(clock*10)) if gait.get_shader_parameter("walking") else 0.0
+	walker.get_child(0).position.y=step_lift+bob
 
 func cast_spot() -> Variant:
 	if aimed:
@@ -1405,6 +1659,10 @@ func clear_of_boats(spot: Vector3) -> bool:
 func idle_prompt() -> void:
 	if use_time>0:
 		status("Eating bread" if eating else "Drinking water","")
+	elif in_tackle:
+		if through_door: status("Tackle & Bait","")
+		elif TackleRoom.at_door(walker.position-TackleRoom.ORIGIN): status("At the door","E  Leave")
+		else: status("Tackle & Bait","Click a bait or a cooler to look at it")
 	elif inside:
 		var p:=walker.position-Cabin.ORIGIN
 		if sleep_time>0: status("Sleeping until morning…","")
@@ -1423,7 +1681,8 @@ func idle_prompt() -> void:
 		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E  Trade")
 		elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5: status("At your door","E  Enter")
 		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BOATYARD)<3.0: status("Brindlemouth boatyard","E  Browse")
-		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0: status("Tackle & bait","E  Browse")
+		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0: status("Tackle & Bait","E  Go in")
+		elif island==Harbor.TOWN and walker.position.distance_to(BUYER)<2.4: status("Fish buyer","E  Sell fish and fillets")
 		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BENCH)<2.6: status("Fish house","E  Clean and sell")
 		else: status(Harbor.NAMES[island],"Space  Cast")
 	else:
@@ -1435,6 +1694,8 @@ func idle_prompt() -> void:
 			status("Open water","Space  Cast   ·   Wharf %s, %d m" % [bearing,v.length()])
 
 func _physics_process(dt: float) -> void:
+	tackle_room.hovered=tackle_room.item_at(camera,mouse_at) if in_tackle and not through_door else -1
+	if card_item>=0: tackle_room.hovered=card_item
 	if hud.title_open: return
 	if cleaning.active:
 		clock += dt
@@ -1471,10 +1732,13 @@ func _physics_process(dt: float) -> void:
 	update_wildlife()
 	deck.advance(dt)
 	animate_routines(dt)
+	animate_townsfolk(dt)
 	if phase!=Phase.SAIL: speed = move_toward(speed,0,dt*2)
 	match phase:
 		Phase.SAIL:
-			if walking: walk(dt)
+			if walking:
+				walk(dt)
+				ease_steps(dt)
 			else: navigate(dt)
 			idle_prompt()
 			if tap and not trading and not inside and use_time<=0 and not dragging and not hud.show_book and not hud.chart and equipped()!=ROD:

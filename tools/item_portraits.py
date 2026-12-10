@@ -64,7 +64,5 @@ def rod():
 
 for name in ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sunscale','ray','conger','catshark','gurnard','dory','cod','monkfish','sea_snake','octopus','blue_shark','hammerhead','sunfish','bread','water_flask']:
     portrait(name,[(name,(0,0,0))])
-# The lid sits closed on the cooler, as in the game.
-for name in ['cooler','cooler_tin','cooler_ice']:
-    portrait(name,[(name,(0,0,0)),(name+'_lid',(0,.375,-.24))])
+# The coolers are rendered in Godot instead (tools/cooler_portraits.gd): their insides would show through here.
 rod()

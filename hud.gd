@@ -26,6 +26,10 @@ var room:=12
 var cooler_kind:=0
 # Small key cues: E when it does something here, Q to set the carried cooler down.
 var e_cue:=false
+# The card for a bait or cooler you clicked in the tackle shop: title, lines, button and the last word from the keeper.
+var card:={}
+var card_button:=Rect2()
+var coins_text:=""
 var q_cue:=false
 const COOLER_LOOKS=[preload("res://assets/portraits/cooler.png"),preload("res://assets/portraits/cooler_tin.png"),preload("res://assets/portraits/cooler_ice.png")]
 var load:=0
@@ -117,6 +121,8 @@ func _draw() -> void:
 	draw_hotbar()
 	if reel.active: draw_reel()
 	if show_book and not shop: draw_items()
+	if not card.is_empty():
+		draw_card()
 	if shop:
 		draw_shop()
 	elif chart:
@@ -132,6 +138,24 @@ func _draw() -> void:
 			draw_circle(center+Vector2(pier.x,pier.z)*1.85,3.4,INK)
 		draw_circle(center+player_pos*1.85,5,Color("#ad5439"))
 		ink("●  You      •  Landing pier",base+Vector2(17,239),14,INK)
+
+func draw_card() -> void:
+	var r:=Rect2(size.x-404,92,380,258)
+	panel(r,Color("#f5e5bf"),12)
+	ink(card.title,r.position+Vector2(22,40),28,INK,title_font)
+	var lines: Array=card.lines
+	for i in lines.size():
+		ink(lines[i],r.position+Vector2(22,72+i*24),16 if i>0 else 18,INK)
+	card_button=Rect2()
+	if card.button!="":
+		card_button=Rect2(r.position+Vector2(20,r.size.y-82),Vector2(r.size.x-40,40))
+		panel(card_button,INK,8)
+		centered(card.button,card_button.get_center(),card_button.get_center().y+6,17,PAPER,sans)
+	else:
+		ink(card.owned,r.position+Vector2(22,r.size.y-56),17,INK)
+	var foot:String=card.note if card.note!="" else coins_text
+	ink(foot,r.position+Vector2(22,r.size.y-18),14,INK)
+	draw_string(sans,r.position+Vector2(0,r.size.y-18),"E  Close",HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-22,14,INK)
 
 func draw_shop() -> void:
 	var r:=Rect2((size.x-420)/2,92,420,118+shop_rows.size()*40)
@@ -257,6 +281,14 @@ func draw_items() -> void:
 func _input(event: InputEvent) -> void:
 	if title_open: return
 	if reel.active: return
+	if not card.is_empty() and event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+		if card_button.has_point(event.position):
+			get_parent().get_parent().card_pressed()
+			get_viewport().set_input_as_handled()
+			return
+		if Rect2(size.x-404,92,380,258).has_point(event.position):
+			get_viewport().set_input_as_handled()
+			return
 	if shop:
 		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
 			var p:=get_local_mouse_position()
