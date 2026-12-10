@@ -16,7 +16,8 @@ var swim_phase := 0.0
 var direction := 1.0
 var fish_clockwise := true
 
-func begin(id: int, rarity: int) -> void:
+# fight runs from 0 (a sprat) to 1 (a hammerhead): the harder the fight, the narrower the bar.
+func begin(id: int, rarity: int, fight := -1.0) -> void:
 	species = id
 	rank = rarity
 	active = true
@@ -26,14 +27,14 @@ func begin(id: int, rarity: int) -> void:
 	progress = 0.16
 	fish_angle = randf_range(-PI, PI)
 	arc_angle = fish_angle
-	half_width = deg_to_rad(53.0 - 5.0 * rank)
+	half_width = deg_to_rad(53.0 - 5.0 * rank) if fight<0 else deg_to_rad(56.0 - 34.0 * fight)
 	swim_phase = randf_range(0.0, TAU)
 	direction = 1.0 if randf() > .5 else -1.0
 	on_target = true
 
 func advance(dt: float, clockwise: bool) -> void:
 	elapsed += dt
-	var rhythm := elapsed * (.68 + .075 * species) + swim_phase
+	var rhythm := elapsed * (.68 + .075 * (species % 8)) + swim_phase
 	var swim_rate := direction * (.55 + .08 * rank + sin(rhythm) * (.89 + .17 * rank) + .16 * sin(2.3 * rhythm))
 	fish_clockwise = swim_rate >= 0.0
 	fish_angle = wrapf(fish_angle + swim_rate * dt, -PI, PI)

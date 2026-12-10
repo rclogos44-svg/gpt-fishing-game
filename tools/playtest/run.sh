@@ -4,7 +4,7 @@
 cd "$(dirname "$0")/../.."
 GODOT="${GODOT:-godot}"
 OUT="${1:-/tmp/bellwater-views}"
-LOG=$(timeout 300 xvfb-run -a -s "-screen 0 1280x800x24" "$GODOT" --path . --rendering-driver opengl3 --resolution 1152x720 \
+LOG=$(timeout 600 xvfb-run -a -s "-screen 0 1280x800x24" "$GODOT" --path . --rendering-driver opengl3 --resolution 1152x720 \
 	-s res://tools/playtest/views.gd -- "$OUT" 2>&1)
 PROBLEMS=$(echo "$LOG" | grep -E "SCRIPT ERROR|SHADER ERROR|^ERROR|FAIL" | grep -v "audio_driver_alsa\|status < 0")
 # Nothing may stand on the pier ramps or the wharf paths.

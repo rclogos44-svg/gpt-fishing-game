@@ -13,9 +13,19 @@ var active_slot:=-1
 var rows: Array[Rect2]=[]
 var item_view:=preload("res://item_view.gd").new()
 var portraits: Array[Texture2D]=[]
-const ITEMS=["sprat","wrasse","bass","mackerel","bream","grouper","moonfin","sunscale","bread","water_flask","rod","cooler"]
-var counts := [0,0,0,0,0,0,0,0]
-var hold := [0,0,0,0,0,0,0,0]
+const ITEMS=Catalog.KEYS+["bread","water_flask","rod","cooler"]
+var counts: Array = []
+var hold: Array = []
+# The open shop: its name and rows of [what, price or state], picked with the number keys or a click.
+var shop_title:=""
+var shop_rows: Array=[]
+var shop_rects: Array[Rect2]=[]
+var bait:=-1
+var has_bait:=false
+var room:=12
+var cooler_kind:=0
+const COOLER_LOOKS=[preload("res://assets/portraits/cooler.png"),preload("res://assets/portraits/cooler_tin.png"),preload("res://assets/portraits/cooler_ice.png")]
+var load:=0
 var hunger:=90.0
 var thirst:=90.0
 var money:=12
@@ -43,9 +53,10 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	add_child(item_view)
 	for item in ITEMS: portraits.append(load("res://assets/portraits/"+item+".png"))
-	for i in 10: rows.append(Rect2())
+	for i in Catalog.COUNT: rows.append(Rect2())
 
 func _process(dt:float) -> void:
+	item_view.hidden=counts.size()>selected and counts[selected]==0
 	item_view.preview(show_book and not shop,selected,dt)
 
 func panel(rect: Rect2, color: Color, radius := 12) -> void:
@@ -89,7 +100,7 @@ func _draw() -> void:
 	panel(Rect2(20,87,151,48),navy,9)
 	for i in 2:
 		var y:=92+i*20
-		var item:=8+i
+		var item:=Catalog.BREAD+i
 		draw_texture_rect(portraits[item],Rect2(27,y,30,16),false)
 		var fraction:=clampf((hunger if i==0 else thirst)/100.0,0,1)
 		panel(Rect2(64,y+5,94,6),Color("#47605f"),3)
@@ -98,23 +109,13 @@ func _draw() -> void:
 	journal_rect = Rect2(size.x-118,20,98,45)
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
-	ink("%d / 8" % (counts.filter(func(n): return n>0).size()),journal_rect.position+Vector2(50,29),16,PAPER)
+	ink("%d / %d" % [counts.filter(func(n): return n>0).size(),Catalog.COUNT],journal_rect.position+Vector2(46,29),16,PAPER)
 	ink("J",journal_rect.position+Vector2(5,13),11,GOLD)
 	draw_hotbar()
 	if reel.active: draw_reel()
 	if show_book and not shop: draw_items()
 	if shop:
-		var r:=Rect2((size.x-362)/2,92,362,232)
-		panel(r,Color("#f5e5bf"),12)
-		ink("Dale’s fish market",r.position+Vector2(22,38),28,INK,title_font)
-		ink(shop_note,r.position+Vector2(22,63),15,INK)
-		for i in 3:
-			var y:=102+i*42
-			panel(Rect2(r.position+Vector2(22,y-20),Vector2(26,26)),INK,5)
-			ink(str(i+1),r.position+Vector2(31,y),15,PAPER)
-			ink(["Sell cooler fish","Buy bread","Buy drinking water"][i],r.position+Vector2(62,y),16,INK)
-			ink(["+%d coins" % cargo_value,"4 coins","3 coins"][i],r.position+Vector2(264,y),15,INK)
-		ink("E  Leave market",r.position+Vector2(22,218),14,INK)
+		draw_shop()
 	elif chart:
 		var base:=Vector2(size.x-330,78)
 		panel(Rect2(base,Vector2(308,256)),Color("#c9dfce"),10)
@@ -128,6 +129,21 @@ func _draw() -> void:
 			draw_circle(center+Vector2(pier.x,pier.z)*1.85,3.4,INK)
 		draw_circle(center+player_pos*1.85,5,Color("#ad5439"))
 		ink("●  You      •  Landing pier",base+Vector2(17,239),14,INK)
+
+func draw_shop() -> void:
+	var r:=Rect2((size.x-420)/2,92,420,118+shop_rows.size()*40)
+	panel(r,Color("#f5e5bf"),12)
+	ink(shop_title,r.position+Vector2(22,38),28,INK,title_font)
+	ink(shop_note,r.position+Vector2(22,63),15,INK)
+	shop_rects.clear()
+	for i in shop_rows.size():
+		var y:=102+i*40
+		shop_rects.append(Rect2(r.position+Vector2(14,y-26),Vector2(r.size.x-28,36)))
+		panel(Rect2(r.position+Vector2(22,y-20),Vector2(26,26)),INK,5)
+		ink(str(i+1),r.position+Vector2(31,y),15,PAPER)
+		ink(shop_rows[i][0],r.position+Vector2(62,y),16,INK)
+		draw_string(sans,r.position+Vector2(0,y),shop_rows[i][1],HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-22,15,INK)
+	ink("E  Leave",r.position+Vector2(22,r.size.y-16),14,INK)
 
 func centered(label:String, center:Vector2, baseline:float, px:int, color:Color, font:Font) -> void:
 	var width:=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
@@ -181,13 +197,22 @@ func draw_hotbar() -> void:
 		ink(str((i+1)%10),r.position+Vector2(5,13),11,GOLD)
 		var id:int=slots[i]
 		if id<0: continue
-		draw_texture_rect(portraits[id],Rect2(r.position+Vector2(3,10),Vector2(r.size.x-6,28)),false)
+		draw_texture_rect(COOLER_LOOKS[cooler_kind] if id==Catalog.COOLER else portraits[id],Rect2(r.position+Vector2(3,10),Vector2(r.size.x-6,28)),false)
 		# The rod and the cooler are single tools, so they show no count.
-		if id<10: ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
-	if can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [8,9]:
+		if id<Catalog.ROD: ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
+		# The cooler shows how full it is.
+		if id==Catalog.COOLER: draw_string(sans,r.position+Vector2(0,r.size.y-4),"%d/%d" % [load,room],HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-4,11,GOLD if load>=room else PAPER)
+	if can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [Catalog.BREAD,Catalog.WATER]:
 		var tip:=slot_rect(active_slot).get_center()-Vector2(36,55)
 		panel(Rect2(tip,Vector2(72,24)),INK,6)
-		draw_string(sans,tip+Vector2(0,17),"F  Eat" if slots[active_slot]==8 else "G  Drink",HORIZONTAL_ALIGNMENT_CENTER,72,14,PAPER)
+		draw_string(sans,tip+Vector2(0,17),"F  Eat" if slots[active_slot]==Catalog.BREAD else "G  Drink",HORIZONTAL_ALIGNMENT_CENTER,72,14,PAPER)
+	# With the rod in hand and a bait bought, a small tip says what's on the hook and how to change it.
+	if has_bait and can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot]==Catalog.ROD:
+		var label:String="B  "+(Catalog.BAITS[bait] if bait>=0 else "No bait")
+		var width:=sans.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+22
+		var tip:=slot_rect(active_slot).get_center()-Vector2(width*.5,55)
+		panel(Rect2(tip,Vector2(width,24)),INK,6)
+		draw_string(sans,tip+Vector2(0,17),label,HORIZONTAL_ALIGNMENT_CENTER,width,14,PAPER)
 
 
 func draw_items() -> void:
@@ -197,28 +222,36 @@ func draw_items() -> void:
 	ink("Esc  Close",origin+Vector2(459,36),14,INK)
 	var line:=Color("#cdbfa1")
 	draw_line(origin+Vector2(22,52),origin+Vector2(666,52),line,1)
-	ink("Species",origin+Vector2(30,78),15,INK)
-	ink("Caught",origin+Vector2(245,78),14,INK)
-	for i in 8:
-		var r:=Rect2(origin+Vector2(20,86+i*32),Vector2(338,31))
+	# Two columns of ten; a fish not yet caught shows only its shape.
+	for i in Catalog.COUNT:
+		var r:=Rect2(origin+Vector2(18+(i/10)*174,64+(i%10)*35),Vector2(171,33))
 		rows[i]=r
 		if selected==i: panel(r,Color("#d7dec4"),5)
-		draw_texture_rect(portraits[i],Rect2(r.position+Vector2(4,1),Vector2(54,28)),false)
-		ink(NAMES[i],r.position+Vector2(63,21),16,INK)
-		ink(str(counts[i]),r.position+Vector2(247,21),15,INK)
+		var known:bool=counts[i]>0
+		draw_texture_rect(portraits[i],Rect2(r.position+Vector2(2,4),Vector2(50,25)),false,Color.WHITE if known else Color(0.09,0.24,0.26,.45))
+		ink(NAMES[i] if known else "?",r.position+Vector2(56,15),12,INK)
+		ink(str(counts[i]) if known else "",r.position+Vector2(56,29),11,Color("#6c7c6c"))
 	draw_line(origin+Vector2(371,65),origin+Vector2(371,411),line,1)
 	var right:=origin+Vector2(387,90)
 	panel(Rect2(right,Vector2(280,160)),Color("#d8dfcc"),9)
 	draw_texture_rect(item_view.get_texture(),Rect2(right,Vector2(280,160)),false)
-	var name_text:String=NAMES[selected] if selected<8 else ["Bread","Spring water"][selected-8]
+	var name_text:String=NAMES[selected] if counts[selected]>0 else "Not caught yet"
 	ink(name_text,right+Vector2(4,193),25,INK,title_font)
-	var desc:String=("%s   ·   %d coins" % [Catalog.GRADES[Catalog.RANK[selected]],Catalog.PRICE[selected]]) if selected<8 else ["Restores 45 hunger","Restores 50 thirst"][selected-8]
+	var desc:String="%s   ·   %d coins" % [Catalog.GRADES[Catalog.RANK[selected]],Catalog.PRICE[selected]]
 	ink(desc,right+Vector2(4,218),16,INK)
 	ink("%d caught in this bay" % counts[selected],right+Vector2(4,250),16,INK)
 
 func _input(event: InputEvent) -> void:
 	if title_open: return
-	if shop or reel.active: return
+	if reel.active: return
+	if shop:
+		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+			var p:=get_local_mouse_position()
+			for i in shop_rects.size():
+				if shop_rects[i].has_point(p):
+					get_parent().get_parent().trade(i+1)
+					get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_M:
@@ -237,6 +270,7 @@ func _input(event: InputEvent) -> void:
 			show_book=not show_book
 			chart=false
 		elif show_book:
-			for i in 8:
+			for i in Catalog.COUNT:
 				if rows[i].has_point(p): selected=i
+
 		queue_redraw()

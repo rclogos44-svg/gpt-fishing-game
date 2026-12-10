@@ -7,9 +7,14 @@ const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
 const HUD = preload("res://hud.gd")
 const FISH = Catalog.MODELS
-# Hotbar items after the eight fish, the bread (8) and the water (9).
-const ROD := 10
-const COOLER := 11
+# Hotbar items after the fish: the bread, the water, the rod and the cooler.
+const KINDS := Catalog.COUNT
+const BREAD := Catalog.BREAD
+const WATER := Catalog.WATER
+const ROD := Catalog.ROD
+const COOLER := Catalog.COOLER
+const Cleaning = preload("res://cleaning.gd")
+const BOAT_MODELS = [preload("res://assets/marigold_skiff.glb"),preload("res://assets/puffin.glb"),preload("res://assets/kittiwake.glb")]
 # The cooler rides on the skiff, goes with you ashore, and is set down beside you when the rod comes out.
 enum Stow { BOAT, CARRIED, GROUND }
 const SPECIES = Catalog.NAMES
@@ -39,8 +44,23 @@ var cast_at := Vector3.ZERO
 var prize: Node3D
 var swimmers: Array[Node3D] = []
 var gulls: Array[Node3D] = []
-var counts := [0,0,0,0,0,0,0,0]
-var hold := [0,0,0,0,0,0,0,0]
+var counts: Array = []
+var hold: Array = []
+# Cleaned fish in the cooler: scaled whole fish, and filleted fish (each one a set of portions).
+var scaled: Array = []
+var fillets: Array = []
+# Bought once and kept: baits (one may be on the hook, or none), cooler and boat upgrades.
+var baits_owned := [false,false,false]
+var bait := -1
+var coolers_owned := [true,false,false]
+var cooler_kind := 0
+var boats_owned := [true,false,false]
+var boat_kind := 0
+var hull: Node3D
+var moored: Array[Node3D] = []
+# Which shop is open: "" for none, or market, boatyard, tackle or fishhouse.
+var shop := ""
+var cleaning := Cleaning.new()
 var walker := Node3D.new()
 var walking := false
 var cooler_place := Stow.BOAT
@@ -48,7 +68,8 @@ var cooler_place := Stow.BOAT
 var cooler_open := false
 var cooler_focus := 0.0
 var island := 0
-var trading := false
+var trading: bool:
+	get: return shop!=""
 var money := 12
 var food := 1
 var bottles := 1
@@ -68,7 +89,7 @@ var deck:=preload("res://boat_deck.gd").new()
 var companion:=Node3D.new()
 var cat_awake:Node3D
 var cat_asleep:Node3D
-var pocket: Array=[0,0,0,0,0,0,0,0]
+var pocket: Array=[]
 var slots: Array=[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
 var active_slot:=-1
 var held:Node3D
@@ -238,7 +259,9 @@ func _ready() -> void:
 	camera.fov = 46
 	camera.far = OUTDOOR_FAR
 	add_child(boat)
-	boat.add_child(painted(SKIFF))
+	hull=painted(SKIFF)
+	boat.add_child(hull)
+	build_town()
 	boat.add_child(angler)
 	angler.add_child(painted(ANGLER))
 	angler.scale = Vector3.ONE*.70
@@ -324,11 +347,24 @@ func _ready() -> void:
 	add_child(canvas)
 	hud.reel=reel
 	canvas.add_child(hud)
+	add_child(cleaning)
+	cleaning.setup(self,canvas)
 	logbook.load("user://journal.cfg")
+	for record in [counts,hold,pocket,scaled,fillets]: record.resize(KINDS)
 	for i in SPECIES.size():
 		pocket[i]=maxi(0,logbook.get_value("pocket",SPECIES[i],0))
 		counts[i] = logbook.get_value("catch",SPECIES[i],0)
 		hold[i] = logbook.get_value("hold",SPECIES[i],0)
+		scaled[i] = logbook.get_value("scaled",SPECIES[i],0)
+		fillets[i] = logbook.get_value("fillets",SPECIES[i],0)
+	var gear:Dictionary=logbook.get_value("harbor","gear",{})
+	for key in ["baits_owned","coolers_owned","boats_owned"]:
+		var saved:Array=gear.get(key,[])
+		if saved.size()==3: set(key,saved.duplicate())
+	bait=clampi(gear.get("bait",-1),-1,2)
+	if bait>=0 and not baits_owned[bait]: bait=-1
+	set_cooler(clampi(gear.get("cooler",0),0,2))
+	set_boat(clampi(gear.get("boat",0),0,2))
 	deck.restore(logbook.get_value("harbor","loose_fish",[]))
 	money = logbook.get_value("harbor","coins",12)
 	food = logbook.get_value("harbor","food",1)
@@ -339,7 +375,7 @@ func _ready() -> void:
 	var saved_boat: Vector3 = logbook.get_value("harbor","boat",boat.position)
 	if Harbor.water(saved_boat,.7): boat.position=saved_boat
 	boat.rotation.y=logbook.get_value("harbor","heading",boat.rotation.y)
-	island=clampi(logbook.get_value("harbor","island",0),0,2)
+	island=clampi(logbook.get_value("harbor","island",0),0,Harbor.NAMES.size()-1)
 	var feet: Vector3=logbook.get_value("harbor","feet",Harbor.dock(island))
 	if logbook.get_value("harbor","ashore",false) and Harbor.ground(feet,island)>=0:
 		set_ashore(true,feet)
@@ -347,9 +383,12 @@ func _ready() -> void:
 			var location: Vector3=logbook.get_value("harbor","room_position",Cabin.ENTRY)
 			enter_home(location if Cabin.walkable(location) else Cabin.ENTRY)
 	var saved_slots:Array=logbook.get_value("harbor","slots",[])
+	# Saves from before the new fish numbered the bread, water, rod and cooler 8 to 11.
+	var old_items:bool=logbook.get_value("harbor","item_kinds",8)!=KINDS
 	if saved_slots.size()==10:
 		for i in 10:
 			var id:=int(saved_slots[i])
+			if old_items and id>=8: id+=KINDS-8
 			if id>=0 and id<=COOLER and not slots.has(id) and item_counts()[id]>0: slots[i]=id
 	active_slot=clampi(logbook.get_value("harbor","equipped",-1),-1,9)
 	refresh_slots()
@@ -366,7 +405,9 @@ func save_game() -> void:
 		logbook.set_value("catch",SPECIES[i],counts[i])
 		logbook.set_value("hold",SPECIES[i],hold[i])
 		logbook.set_value("pocket",SPECIES[i],pocket[i])
-	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY}
+		logbook.set_value("scaled",SPECIES[i],scaled[i])
+		logbook.set_value("fillets",SPECIES[i],fillets[i])
+	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":Harbor.HOME if inside else walker.position,"indoors":inside,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY,"item_kinds":KINDS,"gear":{"baits_owned":baits_owned,"bait":bait,"coolers_owned":coolers_owned,"cooler":cooler_kind,"boats_owned":boats_owned,"boat":boat_kind}}
 	for key in state: logbook.set_value("harbor",key,state[key])
 	logbook.save("user://journal.cfg")
 
@@ -401,14 +442,30 @@ func update_world(dt: float) -> void:
 	hud.shop=trading
 	hud.shop_note=market_message
 	hud.cargo_value=cargo_value()
-	deck.fill(hold)
+	hud.shop_title=shop_title()
+	hud.shop_rows=shop_rows()
+	hud.bait=bait
+	hud.has_bait=baits_owned.has(true)
+	hud.room=Catalog.COOLER_ROOM[cooler_kind]
+	hud.cooler_kind=cooler_kind
+	hud.load=cooler_load()
+	deck.fill(hold,scaled,fillets)
 	refresh_slots()
 	hud.queue_redraw()
 
 func cargo_value() -> int:
 	var value := 0
-	for i in hold.size(): value+=hold[i]*Catalog.PRICE[i]
+	for i in hold.size(): value+=roundi((hold[i]+scaled[i]*Catalog.SCALED_PRICE+fillets[i]*Catalog.FILLET_PRICE)*Catalog.PRICE[i])
 	return value
+
+# Every fish in the cooler takes a place, whole, scaled or filleted.
+func cooler_load() -> int:
+	var total:=0
+	for i in KINDS: total+=hold[i]+scaled[i]+fillets[i]
+	return total
+
+func cooler_full() -> bool:
+	return cooler_load()>=Catalog.COOLER_ROOM[cooler_kind]
 
 func refresh_slots() -> void:
 	var qty:=item_counts()
@@ -418,7 +475,7 @@ func refresh_slots() -> void:
 			slots[i]=-1
 			if active_slot==i: active_slot=-1
 	# The rod and the cooler always find room first.
-	for id in [ROD,COOLER,8,9,0,1,2,3,4,5,6,7]:
+	for id in [ROD,COOLER,BREAD,WATER]+range(KINDS):
 		if qty[id]>0 and not slots.has(id) and slots.has(-1):
 			slots[slots.find(-1)]=id
 	hud.slots=slots
@@ -448,7 +505,7 @@ func near_cooler() -> bool:
 	return false
 
 func handling() -> bool:
-	return phase in [Phase.SAIL,Phase.LANDED] and not trading and not hud.show_book and not hud.chart and sleep_time<=0 and use_time<=0
+	return not cleaning.active and phase in [Phase.SAIL,Phase.LANDED] and not trading and not hud.show_book and not hud.chart and sleep_time<=0 and use_time<=0
 
 # A loose fish on the skiff is in reach from on board or beside it; one on the ground, from a few steps away.
 func can_reach(index:int) -> bool:
@@ -458,9 +515,13 @@ func can_reach(index:int) -> bool:
 
 # Fish go in the cooler when it is beside you or in your arms.
 func can_store() -> bool:
-	return cooler_place==Stow.CARRIED or near_cooler()
+	return (cooler_place==Stow.CARRIED or near_cooler()) and not cooler_full()
 
 func store(id:int, from:Vector3) -> void:
+	if cooler_full():
+		note="Your cooler is full"
+		timer=1.5
+		return
 	hold[id]+=1
 	deck.settle_fish(id,from)
 	refresh_slots()
@@ -511,14 +572,14 @@ func sync_hand() -> void:
 	if visible_item:
 		if shown_item!=id or not is_instance_valid(held):
 			if is_instance_valid(held): held.queue_free()
-			var scene:PackedScene=FISH[id] if id<8 else preload("res://assets/bread.glb") if id==8 else preload("res://assets/water_flask.glb")
+			var scene:PackedScene=FISH[id] if id<KINDS else preload("res://assets/bread.glb") if id==BREAD else preload("res://assets/water_flask.glb")
 			held=painted(scene)
 			parent.add_child(held)
 			shown_item=id
 		if held.get_parent()!=parent: held.reparent(parent,false)
-		held.scale=Vector3.ONE*(.71 if id<8 else 1.0)
+		held.scale=Vector3.ONE*(.71 if id<KINDS else 1.0)
 		held.position=Vector3(.05,1.06,.50)
-		held.rotation=Vector3(.10,-.16,.08) if id<8 else Vector3.ZERO
+		held.rotation=Vector3(.10,-.16,.08) if id<KINDS else Vector3.ZERO
 		held.visible=true
 		if dragging and press_from!=Grip.LOOSE: held.global_position=drag_point(mouse_at)
 	elif is_instance_valid(held): held.hide()
@@ -695,13 +756,13 @@ func handle_pointer(event:InputEventMouseButton) -> bool:
 		active_slot=slot
 		id=equipped()
 		refresh_slots()
-		if id>=0 and id<8 and near_cooler(): grip(id,Grip.SLOT,null,pos)
+		if id>=0 and id<KINDS and near_cooler(): grip(id,Grip.SLOT,null,pos)
 		return true
 	var index:=deck.fish_under_pointer(camera,pos,can_reach)
 	if index>=0:
 		grip(int(deck.records[index].species),Grip.LOOSE,deck.models[index],pos)
 		return true
-	if id>=0 and id<8 and is_instance_valid(held) and held.visible and camera.unproject_position(held.global_position).distance_to(pos)<23:
+	if id>=0 and id<KINDS and is_instance_valid(held) and held.visible and camera.unproject_position(held.global_position).distance_to(pos)<23:
 		grip(id,Grip.HAND,null,pos)
 		return true
 	if over_cooler(pos):
@@ -746,26 +807,165 @@ func supply(eat: bool) -> void:
 	save_game()
 	ui_tick=0
 
+# The rows of the open shop: what each number key (or a click on the row) does, and its price or result.
+func shop_rows() -> Array:
+	var rows:=[]
+	match shop:
+		"market":
+			rows=[["Sell cooler fish","+%d coins" % cargo_value()],["Buy bread","4 coins"],["Buy drinking water","3 coins"]]
+		"fishhouse":
+			rows=[["Clean a fish","Scale and fillet"],["Sell cooler fish","+%d coins" % cargo_value()]]
+		"boatyard":
+			for k in Catalog.BOATS.size():
+				var label:String=Catalog.BOATS[k]
+				if boat_kind==k: rows.append([label,"Yours, at the jetty"])
+				elif boats_owned[k]: rows.append(["Take out the "+label,"Owned"])
+				else: rows.append([label+"  ·  %d%% faster" % roundi((Catalog.BOAT_SPEED[k]-1)*100),"%d coins" % Catalog.BOAT_PRICE[k]])
+		"tackle":
+			for k in Catalog.BAITS.size():
+				var label:String=Catalog.BAITS[k]
+				if baits_owned[k]: rows.append([label,"On the hook" if bait==k else "Owned"])
+				else: rows.append([label+"  ·  more rare fish","%d coins" % Catalog.BAIT_PRICE[k]])
+			for k in range(1,Catalog.COOLERS.size()):
+				var label:String=Catalog.COOLERS[k]+"  ·  %d fish" % Catalog.COOLER_ROOM[k]
+				if cooler_kind==k: rows.append([label,"In use"])
+				elif coolers_owned[k]: rows.append([label,"Owned"])
+				else: rows.append([label,"%d coins" % Catalog.COOLER_PRICE[k]])
+	return rows
+
+func shop_title() -> String:
+	return {"market":"Dale’s fish market","fishhouse":"Brindlemouth fish house","boatyard":"Brindlemouth boatyard","tackle":"Tackle & bait"}.get(shop,"")
+
+func open_shop(which:String, greeting:String) -> void:
+	shop=which
+	hud.show_book=false
+	hud.chart=false
+	market_message=greeting
+	ui_tick=0
+
+func pay(cost:int) -> bool:
+	if money<cost:
+		market_message="You need %d coins." % cost
+		return false
+	money-=cost
+	return true
+
+func sell_catch() -> void:
+	var value:=cargo_value()
+	if value==0:
+		market_message="Your cooler is empty."
+		return
+	money+=value
+	for record in [hold,scaled,fillets]: record.fill(0)
+	market_message="Sold your catch for %d coins." % value
+
+# The bench needs your cooler beside it, and something in it to clean.
+func start_cleaning() -> void:
+	if not (cooler_place==Stow.CARRIED or (cooler_place==Stow.GROUND and deck.cooler.global_position.distance_to(Harbor.BENCH)<4.8)):
+		market_message="Bring your cooler to the bench."
+		return
+	if cleaning.cooler_kinds().is_empty():
+		market_message="Nothing in your cooler to clean."
+		return
+	shop=""
+	cancel_drag()
+	cleaning.begin()
+
 func trade(choice: int) -> void:
 	if not trading: return
-	var value := cargo_value()
-	match choice:
-		1:
-			if value==0: market_message="Your cooler is empty."
-			else:
-				money+=value
-				hold.fill(0)
-				market_message="Sold your catch for %d coins." % value
-		2,3:
-			var cost := 4 if choice==2 else 3
-			if money<cost: market_message="You need %d coins." % cost
-			else:
-				money-=cost
-				if choice==2: food+=1
-				else: bottles+=1
-				market_message="Packed in your satchel."
+	var row:=choice-1
+	match shop:
+		"market":
+			match choice:
+				1: sell_catch()
+				2,3:
+					if pay(4 if choice==2 else 3):
+						if choice==2: food+=1
+						else: bottles+=1
+						market_message="Packed in your satchel."
+		"fishhouse":
+			match choice:
+				1: start_cleaning()
+				2: sell_catch()
+		"boatyard":
+			if row<0 or row>=Catalog.BOATS.size() or row==boat_kind: return
+			if not boats_owned[row]:
+				if not pay(Catalog.BOAT_PRICE[row]): return
+				boats_owned[row]=true
+				market_message="The %s is yours. She's tied up at the jetty." % Catalog.BOATS[row]
+			else: market_message="The %s is waiting at the jetty." % Catalog.BOATS[row]
+			set_boat(row)
+		"tackle":
+			if row>=0 and row<Catalog.BAITS.size():
+				if not baits_owned[row]:
+					if not pay(Catalog.BAIT_PRICE[row]): return
+					baits_owned[row]=true
+					bait=row
+					market_message="%s on the hook. It never runs out." % Catalog.BAITS[row]
+				else:
+					bait=-1 if bait==row else row
+					market_message=("%s on the hook." % Catalog.BAITS[row]) if bait==row else "No bait: the common fish bite more."
+			elif row>=Catalog.BAITS.size() and row<Catalog.BAITS.size()+Catalog.COOLERS.size()-1:
+				var k:=row-Catalog.BAITS.size()+1
+				if cooler_kind==k: return
+				if not coolers_owned[k]:
+					if not pay(Catalog.COOLER_PRICE[k]): return
+					coolers_owned[k]=true
+				if cooler_load()>Catalog.COOLER_ROOM[k]:
+					market_message="Your catch won't fit in it."
+					return
+				set_cooler(k)
+				market_message="Your fish are packed in the %s." % Catalog.COOLERS[k].to_lower()
 	ui_tick=0
 	save_game()
+
+# The next bait you own goes on the hook, then none (for the common fish), then round again.
+func cycle_bait() -> void:
+	if not baits_owned.has(true): return
+	var k:=bait
+	for i in 4:
+		k=k+1 if k<2 else -1
+		if k<0 or baits_owned[k]: break
+	bait=k
+	note=("%s on the hook" % Catalog.BAITS[k]) if k>=0 else "No bait"
+	timer=1.5
+	ui_tick=0
+
+func set_cooler(k:int) -> void:
+	cooler_kind=k if coolers_owned[k] else 0
+	deck.restyle(["cooler","cooler_tin","cooler_ice"][cooler_kind])
+
+func set_boat(k:int) -> void:
+	boat_kind=k if boats_owned[k] else 0
+	if is_instance_valid(hull): hull.queue_free()
+	hull=painted(BOAT_MODELS[boat_kind])
+	boat.add_child(hull)
+	boat.move_child(hull,0)
+	# The other boats you own, and those still for sale, lie along the jetty.
+	for k2 in moored.size(): moored[k2].visible=k2!=boat_kind
+
+func build_town() -> void:
+	var town:=painted(preload("res://assets/brindlemouth.glb"))
+	add_child(town)
+	for k in BOAT_MODELS.size():
+		var spare:=painted(BOAT_MODELS[k])
+		add_child(spare)
+		spare.position=Harbor.MOORINGS[k]
+		spare.rotation.y=PI/2
+		moored.append(spare)
+	var serif:=preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
+	for sign in [["BOATYARD",Vector3(46,5.82,-72.55),70,"#ffe2a0"],["FISH HOUSE",Vector3(59,4.2,-69.45),50,"#ffe2a0"],["Tackle & Bait",Vector3(72,4.55,-72.6),62,"#ffe2a0"],["The Gull & Anchor",Vector3(79.25,4.55,-72.6),46,"#ffe2a0"]]:
+		var label:=Label3D.new()
+		label.text=sign[0]
+		label.font=serif
+		label.font_size=sign[2]
+		label.pixel_size=.0082
+		label.outline_size=0
+		label.modulate=Color(sign[3])
+		label.position=sign[1]
+		add_child(label)
+	for at in Harbor.TOWN_SURFACE.data.lamps:
+		lamps.append(bead(self,Vector3(at[0],at[1],at[2]),Vector3(.12,.16,.12),"ffd68d"))
 
 func set_ashore(value: bool, feet: Vector3) -> void:
 	walking=value
@@ -774,7 +974,7 @@ func set_ashore(value: bool, feet: Vector3) -> void:
 	angler.visible=not value
 	rod.reparent(actor(),false)
 	speed=0
-	trading=false
+	shop=""
 	cancel_drag()
 	cooler_open=false
 	if value and cooler_place==Stow.BOAT:
@@ -827,7 +1027,7 @@ func interact() -> void:
 			sleep_time=4.0
 			note=""
 	elif trading:
-		trading=false
+		shop=""
 	elif not walking:
 		island=Harbor.nearest_dock(boat.position)
 		if boat.position.distance_to(Harbor.berth(island))>4.5: return
@@ -840,16 +1040,20 @@ func interact() -> void:
 	elif cooler_place==Stow.GROUND and walker.position.distance_to(deck.cooler.global_position)<1.9:
 		pick_up_cooler()
 	elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2:
-		trading=true
-		hud.show_book=false
-		market_message="Fresh bread and spring water."
+		open_shop("market","Fresh bread and spring water.")
+	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BOATYARD)<3.0:
+		open_shop("boatyard","Sound boats, built on this quay.")
+	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0:
+		open_shop("tackle","Bait that lasts, and coolers that hold more.")
+	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BENCH)<2.6:
+		open_shop("fishhouse","Scale it, fillet it, and it sells for more.")
 	elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5:
 		enter_home(Cabin.ENTRY)
 	ui_tick=0
 	save_game()
 
 func update_camera(dt: float) -> void:
-	if inside: return
+	if inside or cleaning.active: return
 	frame = frame.lerp(actor().position,1-exp(-dt*4.0))
 	var offset := (Vector3(0,6.1,7.7) if walking else Vector3(0,5.7,10.5))*camera_distance
 	var eye := frame+offset.rotated(Vector3.RIGHT,view_pitch).rotated(Vector3.UP,view_yaw)
@@ -868,6 +1072,9 @@ func update_camera(dt: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouse: mouse_at=event.position
+	if cleaning.active:
+		cleaning.handle(event)
+		return
 	if hud.title_open:
 		var enter:bool=event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_KP_ENTER]
 		var click:bool=event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and hud.play_button().has_point(event.position)
@@ -877,14 +1084,14 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT:
-		var food_in_hand:=handling() and equipped() in [8,9]
+		var food_in_hand:=handling() and equipped() in [BREAD,WATER]
 		if event.pressed:
 			look_pending=not (inside or dragging or trading or hud.show_book or hud.chart)
 			look_distance=0.0
 			# The cabin keeps a fixed view, so there a right click eats or drinks at once.
-			if inside and food_in_hand: supply(equipped()==8)
+			if inside and food_in_hand: supply(equipped()==BREAD)
 		else:
-			if look_pending and look_distance<5.0 and food_in_hand: supply(equipped()==8)
+			if look_pending and look_distance<5.0 and food_in_hand: supply(equipped()==BREAD)
 			look_pending=false
 		return
 	if event is InputEventMouseMotion and look_pending:
@@ -906,18 +1113,20 @@ func _input(event: InputEvent) -> void:
 					if can_reach(i):
 						stow_loose(i)
 						break
+			KEY_B:
+				if equipped()==ROD and phase==Phase.SAIL: cycle_bait()
 			KEY_F: supply(true)
 			KEY_G: supply(false)
 			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9:
 				if trading:
-					if event.keycode in [KEY_1,KEY_2,KEY_3]: trade(event.keycode-KEY_1+1)
+					if event.keycode>=KEY_1 and event.keycode<=KEY_9: trade(event.keycode-KEY_1+1)
 				elif not hud.show_book and phase in [Phase.SAIL,Phase.LANDED]:
 					cancel_drag()
 					active_slot=posmod(event.keycode-KEY_1,10)
 					refresh_slots()
 			KEY_ESCAPE:
 				cancel_drag()
-				trading=false
+				shop=""
 				cooler_open=false
 				ui_tick=0
 	if event is InputEventMouseMotion:
@@ -988,6 +1197,9 @@ func animate_routines(dt: float) -> void:
 			mat.set_shader_parameter("sip",0)
 
 func update_wildlife() -> void:
+	for k in moored.size():
+		moored[k].position.y=.04*sin(clock*1.6+k*1.9)
+		moored[k].rotation.z=.018*sin(clock*1.3+k)
 	for i in swimmers.size():
 		var group := floori(i/5.0)
 		var j := i%5
@@ -1075,8 +1287,16 @@ func navigate(dt: float) -> void:
 	if axis.length()>.02:
 		boat.rotation.y = lerp_angle(boat.rotation.y,atan2(-axis.y,axis.x),1-exp(-dt*5.8))
 	var direction := Vector3(cos(boat.rotation.y),0,-sin(boat.rotation.y))
-	var p := boat.position+direction*dt*4.0*speed
-	if Harbor.water(p,1.15): boat.position=p
+	var p: Vector3 = boat.position+direction*dt*4.0*speed*float(Catalog.BOAT_SPEED[boat_kind])
+	if Harbor.water(p,1.15) and not near_moored(p): boat.position=p
+
+# The boats lying along the jetty are solid: keep the hull clear of each one's length.
+func near_moored(p: Vector3) -> bool:
+	for spare in moored:
+		if not spare.visible: continue
+		var q:=Geometry3D.get_closest_point_to_segment(p,spare.position+Vector3(0,0,-2.8),spare.position+Vector3(0,0,2.2))
+		if Vector2(p.x-q.x,p.z-q.z).length()<2.4: return true
+	return false
 
 func walk(dt: float) -> void:
 	gait.set_shader_parameter("walking",false)
@@ -1119,8 +1339,8 @@ func idle_prompt() -> void:
 		elif Cabin.beside_bed(p): status("Rest by the lantern","E  Sleep")
 		else: status("Inside your shack","Bed  ·  Door")
 	elif timer>0 and not note.is_empty() and not note.begins_with("Holding "): status(note,"WASD to move   ·   J for your journal")
-	elif trading: status("At the fish market","E  Leave")
-	elif near_cooler() and equipped() in range(8):
+	elif trading: status(shop_title(),"E  Leave")
+	elif near_cooler() and equipped() in range(KINDS):
 		status("Holding "+SPECIES[equipped()],"Drag fish to cooler")
 	elif not walking and not deck.records.is_empty():
 		status("Loose catch on deck","Click a fish to put it in the cooler")
@@ -1128,6 +1348,9 @@ func idle_prompt() -> void:
 		if walker.position.distance_to(Harbor.dock(island))<2.7: status("Your skiff","E  Board")
 		elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2: status("Dale’s fish market","E  Trade")
 		elif island==0 and walker.position.distance_to(Harbor.HOME)<2.5: status("At your door","E  Enter")
+		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BOATYARD)<3.0: status("Brindlemouth boatyard","E  Browse")
+		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0: status("Tackle & bait","E  Browse")
+		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BENCH)<2.6: status("Fish house","E  Clean and sell")
 		else: status(Harbor.NAMES[island],"Space  Cast")
 	else:
 		var near:=Harbor.nearest_dock(boat.position)
@@ -1139,6 +1362,12 @@ func idle_prompt() -> void:
 
 func _physics_process(dt: float) -> void:
 	if hud.title_open: return
+	if cleaning.active:
+		clock += dt
+		update_world(dt)
+		cleaning.advance(dt)
+		gait.set_shader_parameter("walking",false)
+		return
 	if sleep_time>0: gait.set_shader_parameter("walking",false)
 	clock += dt
 	update_world(dt)
@@ -1190,7 +1419,7 @@ func _physics_process(dt: float) -> void:
 					var school:=-1
 					for i in SHOALS.size():
 						if cast_at.distance_to(SHOALS[i])<3.5: school=i
-					target=Catalog.roll(cast_at,day_minutes<360 or day_minutes>1120,school)
+					target=Catalog.roll(cast_at,day_minutes<360 or day_minutes>1120,school,bait)
 					float_body.position=cast_from
 					float_body.show()
 					line_mesh.show()
@@ -1218,12 +1447,13 @@ func _physics_process(dt: float) -> void:
 			float_body.position.y = -.09+.055*sin(clock*17)
 			if tap or holding:
 				phase=Phase.REEL
-				reel.begin(target,Catalog.RANK[target])
+				reel.begin(target,Catalog.RANK[target],Catalog.FIGHT[target])
 				tension=.30
 				hud.show_book=false
 				hud.chart=false
 				prize=painted(FISH[target],true)
 				add_child(prize)
+				if target in Catalog.FLAT: prize.get_child(0).rotation.x=PI/2
 			elif timer<=0: finish("The fish slipped away")
 		Phase.REEL:
 			reel.advance(dt,holding)

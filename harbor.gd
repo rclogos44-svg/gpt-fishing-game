@@ -5,7 +5,17 @@ const CENTERS := [Vector2(-12,-9),Vector2(10,-13),Vector2(17,6)]
 const RADII := [Vector2(7.8,4.9),Vector2(5.45,4.8),Vector2(4.9,4.1)]
 const HEIGHTS := [1.55,2.85,1.25]
 const ENDS := [0.0,-6.1,12.2]
-const NAMES := ["Bellwater Wharf","Lantern Point","Pine Key"]
+const NAMES := ["Bellwater Wharf","Lantern Point","Pine Key","Brindlemouth"]
+# The mainland town, built in world units: its street and jetty are in TOWN_SURFACE, in the same model units as SURFACE.
+const TOWN := 3
+const TOWN_DOCK := Vector3(59,1.7,-40.6)
+const TOWN_CHANNEL := Rect2(36,-66,60,40)
+const BOATYARD := Vector3(46,1.7,-71.6)
+const BENCH := Vector3(59,1.7,-68.9)
+const TACKLE := Vector3(72,1.7,-71.9)
+const TOWN_SURFACE = preload("res://assets/town_walk.json")
+# Where each boat lies along the jetty while it is not the one you sail, bow to the quay.
+const MOORINGS := [Vector3(53.4,0,-49.5),Vector3(53.4,0,-56.5),Vector3(64.6,0,-53)]
 const HOME := Vector3(-27.25,2.945,-17.55)
 const MARKET := Vector3(-35.1,2.945,-16.55)
 const LIMITS := Rect2(-59,-48,123,108)
@@ -14,7 +24,7 @@ const BODY_RADIUS := .29
 static var cells := {}
 
 static func index_surface() -> void:
-	for face in SURFACE.data.faces:
+	for face in SURFACE.data.faces+TOWN_SURFACE.data.faces:
 		var tri:=PackedVector3Array()
 		for v in face: tri.append(Vector3(v[0],v[1],v[2]))
 		var lo:=tri[0].min(tri[1]).min(tri[2])
@@ -42,7 +52,7 @@ static func terrain(q: Vector2) -> float:
 
 static func blocked(q: Vector2, feet_height := 0.0) -> bool:
 	var r:=BODY_RADIUS/SCALE.x
-	for ob in SURFACE.data.obstacles:
+	for ob in SURFACE.data.obstacles+TOWN_SURFACE.data.obstacles:
 		if ob[5]*SCALE.y<feet_height+.06: continue
 		var delta:=(q-Vector2(ob[0],ob[1])).abs()
 		if ob[4]:
@@ -56,14 +66,16 @@ static func coordinates(p: Vector3) -> Vector2:
 	return Vector2(p.x,p.z)/SCALE.x
 
 static func dock(i: int) -> Vector3:
+	if i==TOWN: return TOWN_DOCK
 	return Vector3(CENTERS[i].x*SCALE.x,.64*SCALE.y,ENDS[i]*SCALE.z)
 
 static func berth(i: int) -> Vector3:
+	if i==TOWN: return Vector3(TOWN_DOCK.x,0,TOWN_DOCK.z+2.6)
 	return dock(i)+Vector3(0,-.64*SCALE.y,1.9)
 
 static func water(p: Vector3, clearance := 0.0) -> bool:
 	var q := coordinates(p)
-	if not LIMITS.has_point(Vector2(p.x,p.z)): return false
+	if not LIMITS.has_point(Vector2(p.x,p.z)) and not TOWN_CHANNEL.has_point(Vector2(p.x,p.z)): return false
 	if terrain(q)>=.025: return false
 	for i in CENTERS.size():
 		var center:Vector2=CENTERS[i]
@@ -76,6 +88,10 @@ static func water(p: Vector3, clearance := 0.0) -> bool:
 
 static func ground(p: Vector3, i: int) -> float:
 	var q := coordinates(p)
+	if i==TOWN:
+		var street:=terrain(q)
+		if street<.055 or blocked(q,street): return -1
+		return street
 	var center: Vector2 = CENTERS[i]
 	var radii: Vector2 = RADII[i]
 	var beach:=terrain(q)
@@ -88,6 +104,6 @@ static func ground(p: Vector3, i: int) -> float:
 
 static func nearest_dock(p: Vector3) -> int:
 	var nearest := 0
-	for i in CENTERS.size():
+	for i in NAMES.size():
 		if p.distance_squared_to(berth(i))<p.distance_squared_to(berth(nearest)): nearest=i
 	return nearest

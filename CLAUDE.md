@@ -10,7 +10,11 @@ rebuild galaxy.html, and push.
 `tools/playtest/run.sh [out_dir]` renders fixed views (day, dusk, night, low and high camera, islands,
 journal, cabin, the pier ramps, the cooler on the skiff and ashore, open and closed) to PNGs, scripts the controls
 (right-drag look, rod, casting, fish clicked and dragged into the cooler, the cooler opened and fish taken out, eating),
-checks that nothing stands on the walkways, and prints only problems plus PASS or FAIL.
+checks that nothing stands on the walkways, and plays Brindlemouth (the mainland town: jetty, tackle shop baits
+and coolers, boatyard, and scaling and filleting a fish at the fish house bench), and prints only problems plus PASS or FAIL.
+`tools/playtest/quick.gd` renders just the town and the bench, for a fast look.
+Models are built in code: `tools/model_bay.py` (first harbor), `tools/sea_life.py` (newer fish), `tools/town_bay.py`
+(the town), `tools/fleet.py` (boats, coolers, knife); then `tools/item_portraits.py` for the hotbar pictures.
 It needs Godot 4.7 (set `GODOT`) and xvfb. After changing a model, run `godot --headless --path . --import` first:
 the playtest runs the game directly and would otherwise use the old import.
 

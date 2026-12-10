@@ -12,6 +12,8 @@ const VIEWS := [
 	["east_high", 600.0, Vector3(58, 0, -12), -PI/2, -1, -0.48, 1.32],
 	["north", 960.0, Vector3(-10, 0, 45), 0.0, -1, 0.0, 1.0],
 	["island", 1030.0, Vector3(-8, 0, 2), 0.35, -1, 0.0, 1.0],
+	["town", 600.0, Vector3(60, 0, -24), 0.0, -1, -0.1, 1.32],
+	["town_dusk", 1050.0, Vector3(46, 0, -36), -0.45, -1, 0.0, 1.32],
 ]
 var game: Node
 var out := ""
@@ -185,7 +187,7 @@ func take_one() -> int:
 	return kind if game.hold[kind] == before - 1 else -1
 
 # Scripted input for looking around and handling the fish.
-const CONTROL_VIEWS := 7
+const CONTROL_VIEWS := 14
 var checks := 0
 var passed := 0
 var mouse := Vector2(576, 360)
@@ -367,12 +369,13 @@ func controls() -> void:
 	game.food = 2
 	game.hunger = 40.0
 	game.refresh_slots()
-	game.active_slot = game.slots.find(8)
+	game.active_slot = game.slots.find(game.BREAD)
 	game.refresh_slots()
 	await click(MOUSE_BUTTON_RIGHT)
 	check(game.food == 1, "a right click with bread should eat it")
 	await frames(200)
 	await shore()
+	await town()
 	# The cabin keeps its fixed view.
 	game.island = 0
 	game.set_ashore(true, game.Harbor.HOME)
@@ -385,3 +388,154 @@ func controls() -> void:
 	check(game.view_yaw == yaw, "the cabin view should not turn")
 	game.leave_home()
 	await frames(5)
+
+# Brindlemouth: sail in, walk the jetty, buy bait, a cooler and a boat, then scale, fillet and sell a fish.
+func town() -> void:
+	game.set_ashore(false, game.walker.position)
+	game.boat.position = game.Harbor.berth(3) + Vector3(0, 0, 2)
+	game.boat.rotation.y = 0.0
+	game.view_yaw = 0.0
+	game.view_pitch = 0.0
+	game.frame = game.boat.position
+	await frames(5)
+	await key(KEY_E)
+	check(game.walking and game.island == 3 and game.cooler_place == game.Stow.CARRIED, "E at the town jetty should put you ashore with the cooler")
+	# The way from the jetty head to each shop is clear and level.
+	var square := Vector3(59, 1.7, -66)
+	var routes: Array = [[game.Harbor.dock(3), square], [square, game.Harbor.BENCH], [square, game.Harbor.BOATYARD], [square, game.Harbor.TACKLE]]
+	var blocked := ""
+	for route in routes:
+		for i in 41:
+			var p: Vector3 = route[0].lerp(route[1], i / 40.0)
+			if game.Harbor.ground(p, 3) < 0: blocked = "%.1f, %.1f" % [p.x, p.z]
+	check(blocked == "", "the walk from the jetty to the shops should be clear (stopped at %s)" % blocked)
+	game.walker.position = Vector3(59, 1.7, -50)
+	game.walker.rotation.y = PI
+	game.frame = game.walker.position
+	await frames(30)
+	await shot("town_jetty")
+	# Tackle shop: bait goes on the hook once bought, comes off again, and a bigger cooler.
+	game.money = 2000
+	game.walker.position = game.Harbor.TACKLE
+	await key(KEY_E)
+	check(game.shop == "tackle", "E at the tackle shop should open it")
+	await frames(10)
+	await shot("tackle_shop")
+	await key(KEY_1)
+	check(game.baits_owned[0] and game.bait == 0 and game.money == 2000 - 40, "buying ragworm should put it on the hook for 40 coins")
+	await key(KEY_1)
+	check(game.bait == -1 and game.baits_owned[0], "picking the bait on the hook again should take it off")
+	await key(KEY_3)
+	check(game.baits_owned[2] and game.bait == 2, "the glow spinner should go on the hook")
+	await key(KEY_4)
+	check(game.cooler_kind == 1 and game.coolers_owned[1], "buying the tin-lined cooler should put the catch in it")
+	await key(KEY_E)
+	check(game.shop == "", "E should leave the shop")
+	game.active_slot = game.slots.find(game.ROD)
+	game.refresh_slots()
+	await key(KEY_B)
+	check(game.bait == -1, "B with the rod in hand should change the bait (to none after the last one)")
+	await key(KEY_B)
+	check(game.bait == 0, "B again should put the first bait back on")
+	# A rare-fish check: the best bait should catch more rare and legendary fish than none.
+	var rare := [0, 0]
+	for b in 2:
+		for i in 3000:
+			if game.Catalog.RANK[game.Catalog.roll(Vector3(40, 0, 20), false, -1, 2 if b == 1 else -1)] >= 2: rare[b] += 1
+	check(rare[1] > rare[0] * 1.6, "the glow spinner should raise the odds of rare fish (%d vs %d of 3000)" % [rare[1], rare[0]])
+	var sprat: float = 0.0
+	game.reel.begin(0, 0, game.Catalog.FIGHT[0])
+	sprat = game.reel.half_width
+	game.reel.begin(18, 3, game.Catalog.FIGHT[18])
+	check(game.reel.half_width < sprat * .5, "a hammerhead's bar should be much narrower than a sprat's")
+	game.reel.active = false
+	# Taking the rod out set the cooler down; pick it up again (E beside it).
+	game.walker.position = game.deck.cooler.global_position + Vector3(.8, 0, 0)
+	game.walker.position.y = game.Harbor.ground(game.walker.position, 3)
+	await key(KEY_E)
+	check(game.cooler_place == game.Stow.CARRIED, "E beside the cooler in town should pick it up")
+	# Boatyard: the Puffin is bought and becomes your boat; the Marigold ties up at the jetty.
+	game.walker.position = game.Harbor.BOATYARD
+	await key(KEY_E)
+	check(game.shop == "boatyard", "E at the boatyard should open it")
+	await frames(10)
+	await shot("boatyard_shop")
+	var before: int = game.money
+	await key(KEY_2)
+	check(game.boat_kind == 1 and game.boats_owned[1] and game.money == before - 320 and game.moored[0].visible and not game.moored[1].visible, "buying the Puffin should make it your boat and moor the Marigold")
+	await key(KEY_E)
+	# The cooler holds only so many fish.
+	game.hold.fill(0)
+	game.hold[2] = 24
+	check(not game.can_store(), "a full cooler should take no more fish")
+	game.hold[2] = 1
+	game.hold[13] = 1
+	game.ui_tick = 0
+	# Fish house: clean a bass, scale it with the knife, cut it on the lines, and sell it for more.
+	game.walker.position = game.Harbor.BENCH
+	await key(KEY_E)
+	check(game.shop == "fishhouse", "E at the bench should open the fish house")
+	await key(KEY_1)
+	var c = game.cleaning
+	check(c.active and c.stage == c.Stage.PICK, "clean a fish should bring up the bench")
+	await frames(10)
+	await shot("bench_pick")
+	var bass: int = c.pick_ids.find(2)
+	await click(MOUSE_BUTTON_LEFT, c.pick_rects[bass].get_center())
+	check(c.stage == c.Stage.SCALE and c.species == 2 and game.hold[2] == 0, "picking the bass should lay it on the board, scales on")
+	var a: Vector2 = screen(c.BOARD + Vector3(-.72, .05, -.12))
+	var b: Vector2 = screen(c.BOARD + Vector3(.72, .05, -.12))
+	await button(MOUSE_BUTTON_LEFT, true, a)
+	for row in 6:
+		for i in 12:
+			var t := float(i) / 11.0
+			await move(a.lerp(b, t if row % 2 == 0 else 1.0 - t) + Vector2(0, (row - 2.5) * 30), MOUSE_BUTTON_MASK_LEFT)
+			if row == 2 and i == 6: await shot("bench_scaling")
+	await button(MOUSE_BUTTON_LEFT, false, b)
+	check(c.stage == c.Stage.CUT, "scraping the whole fish should take its scales off (%d%%)" % roundi(100.0 * c.cleared / c.inside_total))
+	await frames(5)
+	await shot("bench_lines")
+	var cuts: int = 0
+	for k in 6:
+		if c.stage != c.Stage.CUT: break
+		var ends: Array = c.cut_ends(c.current_cut)
+		# A sloppy stroke: a little off the line and not quite to the ends.
+		await button(MOUSE_BUTTON_LEFT, true, ends[0].lerp(ends[1], .08) + Vector2(9, 0))
+		for i in 8: await move(ends[0].lerp(ends[1], .08 + .84 * (i + 1) / 8.0) + Vector2(9 - 3 * i, 0), MOUSE_BUTTON_MASK_LEFT)
+		await button(MOUSE_BUTTON_LEFT, false, ends[1])
+		cuts += 1
+		await frames(6)
+		if c.stage == c.Stage.DONE: await shot("bench_portions")
+	check(cut_count(c) == c.cuts.size() and cuts == c.cuts.size(), "one sloppy stroke along each dotted line should cut it (%d of %d)" % [cut_count(c), c.cuts.size()])
+	await wait(2.0)
+	check(game.fillets[2] == 1 and c.stage == c.Stage.PICK, "the portions should go in the cooler")
+	await key(KEY_E)
+	check(not c.active and game.handling(), "E should leave the bench")
+	# The cooler holds the cod whole and the bass filleted; a filleted bass is worth more than a whole one.
+	var expected: int = game.Catalog.PRICE[13] + roundi(game.Catalog.PRICE[2] * game.Catalog.FILLET_PRICE)
+	game.walker.position = game.Harbor.BENCH
+	await key(KEY_E)
+	before = game.money
+	await key(KEY_2)
+	check(game.money - before == expected and expected - game.Catalog.PRICE[13] > game.Catalog.PRICE[2] and game.cooler_load() == 0, "the filleted bass should sell for more than a whole one (got %d, expected %d)" % [game.money - before, expected])
+	await key(KEY_E)
+	# Back aboard: the new boat sails from the town jetty.
+	game.walker.position = game.Harbor.dock(3)
+	await key(KEY_E)
+	check(not game.walking and game.boat_kind == 1, "boarding at the town jetty should put you in your boat")
+	game.view_yaw = .4
+	game.frame = game.boat.position
+	await frames(30)
+	await shot("town_puffin")
+	game.save_game()
+	var saved := ConfigFile.new()
+	saved.load("user://journal.cfg")
+	var gear: Dictionary = saved.get_value("harbor", "gear", {})
+	check(gear.get("boat", 0) == 1 and gear.get("cooler", 0) == 1 and gear.get("baits_owned", [])[2], "the boat, cooler and baits should be saved")
+	# Back to the Marigold for the checks that follow.
+	game.set_boat(0)
+	game.set_cooler(0)
+	game.bait = -1
+
+func cut_count(c) -> int:
+	return c.cut_done.count(true)

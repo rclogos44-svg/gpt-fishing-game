@@ -70,6 +70,15 @@ func add_ice() -> void:
 	cubes.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cooler.add_child(cubes)
 
+# Swap the cooler's and its lid's shapes for an upgrade, keeping the ice and whatever lies inside.
+func restyle(model: String) -> void:
+	for pair in [[cooler,model],[lid,model+"_lid"]]:
+		var shape:Node3D=spawn_model.call(load("res://assets/%s.glb" % pair[1]))
+		var source:MeshInstance3D=shape.find_children("*","MeshInstance3D",true,false)[0]
+		var target:MeshInstance3D=(pair[0] as Node3D).get_child(0)
+		target.mesh=source.mesh
+		shape.free()
+
 func slot(i: int) -> Vector3:
 	return Vector3(-.64+.29*(i%3),.29+.071*floori(i/6.0),.10+.27*(floori(i/3.0)%2))
 
@@ -113,7 +122,9 @@ func restore(saved: Array) -> void:
 			add_fish(int(entry.species),maxf(0,entry.get("age",0.0)),Vector3.ZERO,false,at if at is Vector3 else null,float(entry.get("yaw",0.0)))
 
 func summary() -> Array:
-	var total:=[0,0,0,0,0,0,0,0]
+	var total:=[]
+	total.resize(Catalog.COUNT)
+	total.fill(0)
 	for record in records: total[int(record.species)]+=1
 	return total
 
@@ -209,13 +220,19 @@ static func extent(model: Node3D) -> AABB:
 	return box
 
 # Lay one fish of each kind in the cooler, two to a layer side by side, heads turned opposite ways like a real pile.
-func fill(hold: Array) -> void:
-	if settling>0 or hold==shown: return
-	shown=hold.duplicate()
+# Cleaned fish lie on top: a scaled one as itself, a filleted one as its pale portions.
+func fill(hold: Array, scaled: Array = [], fillets: Array = []) -> void:
+	var state:=[hold,scaled,fillets]
+	if settling>0 or state==shown: return
+	shown=state.duplicate(true)
 	for model in contents: model.queue_free()
 	contents.clear()
 	for id in hold.size():
-		if hold[id]<=0: continue
+		var whole:int=hold[id]+(scaled[id] if scaled.size()>id else 0)
+		if whole<=0 and fillets.size()>id and fillets[id]>0:
+			add_portions(id,contents.size())
+			continue
+		if whole<=0: continue
 		var k:=contents.size()
 		var model:Node3D=spawn_model.call(Catalog.MODELS[id])
 		cooler.add_child(model)
@@ -227,15 +244,36 @@ func fill(hold: Array) -> void:
 		var basis:=Basis.from_euler(Vector3(PI/2,yaw,0)).scaled(Vector3.ONE*s)
 		var center:=Vector3(-.05+.1*(floori(k/2.0)%2),.18+.07*layer,-.075 if row==0 else .075)
 		model.transform=Transform3D(basis,center-basis*box.get_center())
-		model.set_meta("species",id)
+		model.set_meta("species",id if hold[id]>0 else -1)
 		model.set_meta("center",center)
 		contents.append(model)
+
+func add_portions(id: int, k: int) -> void:
+	var holder:=Node3D.new()
+	cooler.add_child(holder)
+	var flesh:=StandardMaterial3D.new()
+	flesh.albedo_color=Color("#f0b49a") if id in [8,9,10,15,17,18] else Color("#f4dfcf")
+	for j in 3:
+		var slab:=MeshInstance3D.new()
+		var shape:=BoxMesh.new()
+		shape.size=Vector3(.15,.035,.09)
+		slab.mesh=shape
+		slab.material_override=flesh
+		slab.position=Vector3(-.16+j*.16,0,0)
+		slab.rotation.y=.08*(j-1)
+		holder.add_child(slab)
+	var center:=Vector3(-.05+.1*(floori(k/2.0)%2),.18+.07*floori(k/4.0),-.075 if k%2==0 else .075)
+	holder.position=center
+	holder.set_meta("species",-1)
+	holder.set_meta("center",center)
+	contents.append(holder)
 
 # The fish in the open cooler nearest the pointer.
 func content_under_pointer(camera:Camera3D, pointer:Vector2) -> int:
 	var nearest:=-1
 	var closest:=INF
 	for model in contents:
+		if model.get_meta("species")<0: continue
 		var distance:=camera.unproject_position(cooler.to_global(model.get_meta("center"))).distance_to(pointer)
 		if distance<closest:
 			closest=distance
