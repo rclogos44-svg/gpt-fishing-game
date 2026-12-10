@@ -81,9 +81,13 @@ def quay():
     for k in range(6):
         box((PIER[0] - 2.2, QUAY_Y - .32 - k * .36, QUAY_FRONT + .45 + k * .42), (2.4, .3, .5), 'b7b0a2', .03)
     # Land behind the houses rising to the hills, and rocky shoulders where the quay ends.
-    box(((WEST + EAST) / 2, QUAY_Y - .6, -82), (EAST - WEST + 8, 1.2, 18), '6a6656')
-    for k, (y, z, tone) in enumerate([(2.6, -86, '7f9a5c'), (4.0, -90, '73905a'), (5.4, -94, '6b8a57')]):
-        box(((WEST + EAST) / 2, y, z), (EAST - WEST + 30, 1.6 + k * .4, 6), tone, .06)
+    box(((WEST + EAST) / 2, QUAY_Y - .6, -95), (EAST - WEST + 8, 1.2, 44), '6a6656')
+    # Green hills climbing behind the square, in terraces.
+    for k, (y, z, tone) in enumerate([(2.8, -116, '7f9a5c'), (4.6, -121, '73905a'), (6.4, -126, '6b8a57'), (8.2, -131, '769457')]):
+        box(((WEST + EAST) / 2, y, z), (EAST - WEST + 40, 2.2 + k * .4, 6), tone, .06)
+    for side, x0 in ((-1, WEST - 4), (1, EAST + 4)):
+        for k in range(4):
+            box((x0 + side * k * 4, 2.6 + k * 1.6, -98), (5, 2.2 + k * 1.6, 40), ['7f9a5c', '73905a', '6b8a57', '769457'][k], .06)
     for side, x0 in ((-1, WEST), (1, EAST)):
         for i in range(16):
             r = rng.uniform(1.0, 2.6)
@@ -388,7 +392,7 @@ def street_life():
         for dx in (-.8, .8):
             box((x + dx, QUAY_Y + .22, QUAY_FRONT - 1.05), (.08, .45, .5), '2c3134')
         solid(x, QUAY_FRONT - 1.0, .95, .3, False, QUAY_Y + 1)
-    for x, z in [(65.0, STREET_BACK + .7), (65.9, STREET_BACK + .6), (96.0, STREET_BACK + 1.0)]:
+    for x, z in [(94.6, STREET_BACK + .7), (95.5, STREET_BACK + .6), (96.4, STREET_BACK + 1.0)]:
         m.stack(x, QUAY_Y, z, [(0, .3, .3), (.4, .36, .36), (.8, .3, .3)], ['8a5f3c', '9c6c45'], 10)
         for y in (.15, .65):
             m.stack(x, QUAY_Y + y, z, [(0, .335, .335), (.06, .335, .335)], ['3a3a38'], 10)
@@ -424,6 +428,100 @@ def hill_houses():
         x += w + rng.uniform(.2, 1.5)
 
 
+SQUARE = (66.0, -93.0)
+SQUARE_R = 12.5
+
+
+def lane():
+    # A cobbled lane between the fish house and the tackle shop, under a stone arch, up to the square.
+    x0, x1 = 63.5, 68.0
+    for j in range(9):
+        for i in range(4):
+            box((x0 + .55 + i * 1.12, QUAY_Y - .04, STREET_BACK - .5 - j), (1.05, .1, .94), rng.choice(['8f8d86', '9b968b', 'a39d90', '868780']), .04)
+    for x in (x0 + .25, x1 - .25):
+        box((x, QUAY_Y + 2.2, STREET_BACK - .2), (.5, 4.4, .6), 'c9c1ae')
+    box(((x0 + x1) / 2, QUAY_Y + 4.65, STREET_BACK - .2), (x1 - x0, .6, .7), 'c9c1ae')
+    quad([(x0, QUAY_Y + 4.95, STREET_BACK + .15), (x1, QUAY_Y + 4.95, STREET_BACK + .15), ((x0 + x1) / 2, QUAY_Y + 5.8, STREET_BACK + .15)], 'c9c1ae', (0, 0, 1))
+    walk_rect(x0 + .15, SQUARE[1] + SQUARE_R - 1.5, x1 - .15, STREET_BACK + .7, QUAY_Y)
+
+
+def placed(build, angle, radius):
+    """Build into a fresh model facing +z at the origin, then turn it to face the square's centre from `angle`."""
+    global m
+    keep = m
+    m = Model()
+    build()
+    part = m
+    m = keep
+    turn = angle + pi
+    ca, sa = cos(turn), sin(turn)
+    cx, cz = SQUARE[0] + radius * sin(angle), SQUARE[1] + radius * cos(angle)
+    for p, n in zip(part.pos, part.norm):
+        m.pos.append((cx + p[0] * ca + p[2] * sa, p[1], cz - p[0] * sa + p[2] * ca))
+        m.norm.append((n[0] * ca + n[2] * sa, n[1], -n[0] * sa + n[2] * ca))
+    m.col.extend(part.col)
+
+
+def square():
+    cx, cz = SQUARE
+    # Cobbles laid in rings round the fountain, a kerb at the edge, and the walkable disc.
+    for ring in range(1, 12):
+        r = ring * 1.05
+        n = int(2 * pi * r / 1.05)
+        for i in range(n):
+            a = 2 * pi * (i + .5 * (ring % 2)) / n
+            box((cx + r * sin(a), QUAY_Y - .04, cz + r * cos(a)), (.95, .1, .95), rng.choice(['8f8d86', '9b968b', 'a39d90', '868780', '958f84']), .04)
+    pts = [(cx + (SQUARE_R - .9) * sin(2 * pi * i / 40), QUAY_Y, cz + (SQUARE_R - .9) * cos(2 * pi * i / 40)) for i in range(40)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        for tri in ([(cx, QUAY_Y, cz), a, b],):
+            walk_faces.append([[round(p[0] / SCALE[0], 4), round(p[1] / SCALE[1], 4), round(p[2] / SCALE[2], 4)] for p in tri])
+    # The fountain: a round stone basin with water, a pedestal and two tiers of bowls spilling over.
+    m.stack(cx, QUAY_Y, cz, [(0, 2.0, 2.0), (.55, 2.0, 2.0), (.62, 2.15, 2.15), (.7, 2.1, 2.1), (.72, 1.85, 1.85), (.3, 1.85, 1.85)], ['b9b2a3', 'cfc8b8', 'd8d2c2', 'cfc8b8', 'b9b2a3'], 24)
+    m.stack(cx, QUAY_Y + .5, cz, [(0, 1.85, 1.85), (.02, 1.85, 1.85)], ['7fb8bf'], 24)
+    m.stack(cx, QUAY_Y + .5, cz, [(0, .35, .35), (1.3, .25, .25), (1.45, .9, .9), (1.6, 1.0, 1.0), (1.65, .85, .85)], ['cfc8b8', 'c2bba9', 'd8d2c2', 'cfc8b8'], 16)
+    m.stack(cx, QUAY_Y + 2.12, cz, [(0, .82, .82), (.02, .82, .82)], ['8cc3c9'], 16)
+    m.stack(cx, QUAY_Y + 2.1, cz, [(0, .15, .15), (.8, .11, .11), (.9, .45, .45), (1.0, .5, .5), (1.05, .4, .4)], ['cfc8b8', 'c2bba9', 'd8d2c2', 'cfc8b8'], 12)
+    m.egg((cx, QUAY_Y + 3.35, cz), (.16, .22, .16), 'd8d2c2', 10)
+    solid(cx, cz, 2.2, 2.2, True, QUAY_Y + 1)
+    FOUNTAIN.append((cx, QUAY_Y + 3.3, cz))
+    # Four lamps, two benches and tubs of flowers round the edge.
+    for k in range(4):
+        a = pi / 4 + k * pi / 2
+        lamp_post(cx + (SQUARE_R - 1.6) * sin(a), QUAY_Y, cz + (SQUARE_R - 1.6) * cos(a))
+    for a in (pi * .5, pi * 1.5):
+        bx, bz = cx + (SQUARE_R - 1.5) * sin(a), cz + (SQUARE_R - 1.5) * cos(a)
+        box((bx, QUAY_Y + .45, bz), (.45, .08, 1.8), 'a57d55')
+        box((bx + .2 * sin(a), QUAY_Y + .75, bz), (.06, .4, 1.8), 'a57d55')
+        solid(bx, bz, .3, .95, False, QUAY_Y + 1)
+    for k in range(6):
+        a = pi / 6 + k * pi / 3 + .3
+        tx, tz = cx + (SQUARE_R - 1.4) * sin(a), cz + (SQUARE_R - 1.4) * cos(a)
+        m.stack(tx, QUAY_Y, tz, [(0, .35, .35), (.5, .45, .45), (.55, .42, .42)], ['8a5f3c', '9c6c45'], 10)
+        for j in range(5):
+            b = j * 2 * pi / 5
+            m.egg((tx + .22 * cos(b), QUAY_Y + .7, tz + .22 * sin(b)), (.18, .15, .18), rng.choice(['c94f5e', 'e8b34f', 'f2efe6', 'b46aa8']), 6)
+        m.egg((tx, QUAY_Y + .62, tz), (.38, .14, .38), '5f8a4f', 8)
+        solid(tx, tz, .45, .45, True, QUAY_Y + 1)
+    # A ring of the same houses round the square, every one facing the fountain; the lane comes in from the south.
+    walls = ['efe4c8', 'e8b9a8', 'a9c6cf', 'f3efe6', 'e9cf8f', 'cdd8be', 'efe4c8', 'a9c6cf', 'e8b9a8', 'f3efe6']
+    doors = ['2f5a4f', '9c3b32', '2b4459', '7a4a62', '2f3a3c']
+    count = 10
+    for k in range(count):
+        a = radians_from_south(k, count)
+        w = 6.2 + (k % 3) * .4
+        floors = 2 + (k % 2)
+        placed(lambda w=w, floors=floors, k=k: house(-w / 2, w / 2, floors, walls[k], 'efe9dc', doors[k % 5], z_front=0.0, depth=7.0), a, SQUARE_R + .2)
+
+
+def radians_from_south(k, count):
+    # Spread over the ring, leaving the south open for the lane.
+    gap = .75
+    return gap + (2 * pi - 2 * gap) * (k + .5) / count
+
+
+FOUNTAIN = []
+
+
 def town():
     quay()
     jetty()
@@ -431,15 +529,15 @@ def town():
     boatyard()
     house(50.5, 54.5, 3, 'e8b9a8', 'efe9dc', '9c3b32')
     fish_house()
-    house(63.5, 68.0, 3, 'a9c6cf', 'efe9dc', '2b4459')
+    lane()
     house(68.0, 76.0, 2, 'f3efe6', 'd8d2c2', '9c3b32', shop='tackle', bay=True)
     house(76.0, 82.5, 3, 'e9cf8f', 'efe9dc', '2f3a3c', shop='pub')
     house(82.5, 88.0, 2, 'cdd8be', 'efe9dc', '7a4a62')
     house(88.0, 97.5, 2, 'f3efe6', 'd8d2c2', '2b4459')
     street_life()
-    hill_houses()
+    square()
     m.save('brindlemouth')
-    (OUT / 'town_walk.json').write_text(json.dumps({'faces': walk_faces, 'obstacles': blockers, 'lamps': LAMPS}, separators=(',', ':')))
+    (OUT / 'town_walk.json').write_text(json.dumps({'faces': walk_faces, 'obstacles': blockers, 'lamps': LAMPS, 'fountain': FOUNTAIN}, separators=(',', ':')))
     print('town: %d triangles, %d walk faces, %d obstacles' % (len(m.pos) // 3, len(walk_faces), len(blockers)))
 
 

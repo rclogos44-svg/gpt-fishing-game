@@ -9,7 +9,10 @@ const NAMES := ["Bellwater Wharf","Lantern Point","Pine Key","Brindlemouth"]
 # The mainland town, built in world units: its street and jetty are in TOWN_SURFACE, in the same model units as SURFACE.
 const TOWN := 3
 const TOWN_DOCK := Vector3(59,1.7,-40.6)
-const TOWN_CHANNEL := Rect2(36,-66,60,40)
+# The water you can sail: the islands' bay and on north-east to the town quay.
+const SEA := Rect2(-59,-66,160,126)
+# The town jetty's stem and its T-head, where a boat can tie up anywhere along the side.
+const JETTY := [Rect2(55,-64,8,19),Rect2(45,-45,28,5)]
 const BOATYARD := Vector3(46,1.7,-71.6)
 const BENCH := Vector3(59,1.7,-68.9)
 const TACKLE := Vector3(72,1.7,-71.9)
@@ -75,7 +78,9 @@ static func berth(i: int) -> Vector3:
 
 static func water(p: Vector3, clearance := 0.0) -> bool:
 	var q := coordinates(p)
-	if not LIMITS.has_point(Vector2(p.x,p.z)) and not TOWN_CHANNEL.has_point(Vector2(p.x,p.z)): return false
+	if not SEA.has_point(Vector2(p.x,p.z)): return false
+	# The rocky shoulders at each end of the town quay.
+	if p.z<-58 and (p.x<36 or p.x>96): return false
 	if terrain(q)>=.025: return false
 	for i in CENTERS.size():
 		var center:Vector2=CENTERS[i]
@@ -101,6 +106,25 @@ static func ground(p: Vector3, i: int) -> float:
 		beach=maxf(beach,lerpf(.64,HEIGHTS[i]+.12*crown,grade)*SCALE.y)
 	if blocked(q,beach): return -1
 	return beach if beach>=.055 else -1
+
+# Where you step onto the town jetty from a boat lying alongside it, or null when the boat is too far off.
+static func town_landing(p: Vector3) -> Variant:
+	var at:=Vector2(p.x,p.z)
+	var best:=Vector2.INF
+	for rect in JETTY:
+		var edge:Vector2=at.clamp(rect.position,rect.end)
+		if at.distance_to(edge)<at.distance_to(best): best=edge
+	if at.distance_to(best)>3.6: return null
+	# A step in from the edge, clear of bollards and lamps.
+	for shift in [0.0,.6,-.6,1.2,-1.2,1.8,-1.8]:
+		for rect in JETTY:
+			var inner:Rect2=rect.grow(-.75)
+			var side: Vector2 = Vector2(best.y-at.y,at.x-best.x).normalized()*float(shift) if at.distance_to(best)>.01 else Vector2(float(shift),0)
+			var q:Vector2=(best+side).clamp(inner.position,inner.end)
+			if q.distance_to(best)>1.6: continue
+			var y:=ground(Vector3(q.x,0,q.y),TOWN)
+			if y>=0: return Vector3(q.x,y,q.y)
+	return null
 
 static func nearest_dock(p: Vector3) -> int:
 	var nearest := 0

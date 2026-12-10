@@ -107,11 +107,15 @@ func shore() -> void:
 	game.view_yaw = .5
 	await frames(30)
 	await shot("carry")
+	check(game.hud.q_cue, "carrying the cooler ashore should show the Q cue")
 	await key(KEY_1 + game.slots.find(game.ROD))
+	await frames(3)
+	check(game.cooler_place == game.Stow.CARRIED, "taking the rod out ashore should keep the cooler with you")
+	await key(KEY_Q)
 	await frames(3)
 	var cooler: Node3D = game.deck.cooler
 	var settled: float = game.Harbor.ground(cooler.global_position, 0)
-	check(game.cooler_place == game.Stow.GROUND and cooler.get_parent() == game, "taking the rod out ashore should set the cooler down")
+	check(game.cooler_place == game.Stow.GROUND and cooler.get_parent() == game, "Q ashore should set the cooler down")
 	check(cooler.global_position.distance_to(game.walker.position) < 1.4 and absf(cooler.global_position.y - settled) < .15, "the cooler should sit on the ground beside you (%.2f m away, %.2f m off the ground)" % [cooler.global_position.distance_to(game.walker.position), cooler.global_position.y - settled])
 	check(game.rod.visible and not game.slots.has(game.COOLER), "the rod should be out and the cooler off the hotbar")
 	await frames(30)
@@ -157,9 +161,13 @@ func shore() -> void:
 	await key(KEY_E)
 	check(game.cooler_place == game.Stow.CARRIED and game.equipped() == game.COOLER and not game.cooler_open, "E beside the cooler should pick it up")
 	# Leave it on the ground again, then board: it goes back on the skiff.
-	await key(KEY_1 + game.slots.find(game.ROD))
+	await key(KEY_Q)
 	await frames(3)
 	game.walker.position = game.Harbor.dock(0)
+	if game.walker.position.distance_to(cooler.global_position) < 1.9:
+		# Beside both, E picks up the cooler first; the next E boards.
+		await key(KEY_E)
+		check(game.walking and game.cooler_place == game.Stow.CARRIED, "E beside both the cooler and the boat should pick up the cooler, not board")
 	await key(KEY_E)
 	await frames(5)
 	check(not game.walking and game.cooler_place == game.Stow.BOAT and cooler.get_parent() == game.deck and cooler.position == game.deck.COOLER_SPOT, "boarding should bring the cooler back onto the skiff")
@@ -187,7 +195,7 @@ func take_one() -> int:
 	return kind if game.hold[kind] == before - 1 else -1
 
 # Scripted input for looking around and handling the fish.
-const CONTROL_VIEWS := 14
+const CONTROL_VIEWS := 17
 var checks := 0
 var passed := 0
 var mouse := Vector2(576, 360)
@@ -291,6 +299,10 @@ func controls() -> void:
 	check(game.phase in [game.Phase.CAST, game.Phase.WAIT, game.Phase.BITE] and game.cast_at.distance_to(aim) < .3, "a click on the water should cast there (phase %d, %.2f m off)" % [game.phase, game.cast_at.distance_to(aim)])
 	game.finish("")
 	await frames(5)
+	# A click on your own boat casts nothing: the float never lands inside it.
+	await click(MOUSE_BUTTON_LEFT, screen(game.boat.to_global(Vector3(1.2, .3, 0))))
+	await frames(2)
+	check(game.phase == game.Phase.SAIL and not game.clear_of_boats(game.boat.to_global(Vector3(1.6, 0, .4))), "a click on your own boat should not cast into it")
 	# A right click with the rod out drinks nothing.
 	game.bottles = 2
 	game.thirst = 40.0
@@ -392,14 +404,64 @@ func controls() -> void:
 # Brindlemouth: sail in, walk the jetty, buy bait, a cooler and a boat, then scale, fillet and sell a fish.
 func town() -> void:
 	game.set_ashore(false, game.walker.position)
-	game.boat.position = game.Harbor.berth(3) + Vector3(0, 0, 2)
+	# The boat can sail from the wharf to every side of the town jetty: flood the sea from the wharf berth.
+	var seen := {}
+	var todo: Array = [Vector2i(roundi(game.Harbor.berth(0).x / 2.0), roundi(game.Harbor.berth(0).z / 2.0))]
+	while not todo.is_empty():
+		var c: Vector2i = todo.pop_back()
+		if seen.has(c) or not game.Harbor.water(Vector3(c.x * 2, 0, c.y * 2), 1.15): continue
+		seen[c] = true
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]: todo.append(c + d)
+	var sides: Array = [Vector3(52.5, 0, -55), Vector3(65.5, 0, -60), Vector3(48, 0, -37.5), Vector3(70, 0, -47.5)]
+	var missed := ""
+	for side in sides:
+		if not seen.has(Vector2i(roundi(side.x / 2.0), roundi(side.z / 2.0))): missed += " %.0f,%.0f" % [side.x, side.z]
+	check(missed == "", "the boat should be able to sail from the wharf to each side of the town jetty (cut off at%s)" % missed)
+	# Dock anywhere along the jetty: the [E] cue shows, and E puts you on the planks beside the boat.
+	game.boat.position = Vector3(48, 0, -37.6)
 	game.boat.rotation.y = 0.0
 	game.view_yaw = 0.0
 	game.view_pitch = 0.0
 	game.frame = game.boat.position
+	game.ui_tick = 0
+	await frames(10)
+	check(game.hud.e_cue, "beside the town jetty the [E] cue should show")
+	await shot("town_cue")
+	await key(KEY_E)
+	check(game.walking and game.island == 3 and game.cooler_place == game.Stow.CARRIED and game.walker.position.distance_to(game.boat.position) < 3.6 and game.boat.position.x == 48.0, "E beside the jetty head should put you ashore there, boat left where it lies")
+	await key(KEY_E)
+	check(not game.walking, "E beside your boat on the jetty should board it")
+	game.boat.position = Vector3(65.4, 0, -60)
+	game.boat.rotation.y = PI / 2
 	await frames(5)
 	await key(KEY_E)
-	check(game.walking and game.island == 3 and game.cooler_place == game.Stow.CARRIED, "E at the town jetty should put you ashore with the cooler")
+	check(game.walking and game.island == 3, "E beside the jetty's stem should put you ashore too")
+	# Walk up the street, through the lane, into the square with W held.
+	game.walker.position = Vector3(66, 1.7, -66)
+	game.view_yaw = 0.0
+	game.frame = game.walker.position
+	var press := InputEventKey.new()
+	press.keycode = KEY_W
+	press.physical_keycode = KEY_W
+	press.pressed = true
+	Input.parse_input_event(press)
+	await wait(5.0)
+	var release: InputEventKey = press.duplicate()
+	release.pressed = false
+	Input.parse_input_event(release)
+	await frames(3)
+	check(game.walker.position.z < -82, "holding W from the street should walk through the lane into the square (stopped at z %.1f)" % game.walker.position.z)
+	game.walker.position = Vector3(66, 1.7, -83)
+	game.walker.rotation.y = PI
+	game.view_yaw = 0.0
+	game.frame = game.walker.position
+	await frames(40)
+	await shot("town_square")
+	game.walker.position = Vector3(60, 1.7, -97)
+	game.view_yaw = 2.4
+	game.frame = game.walker.position
+	await frames(40)
+	await shot("town_square_back")
 	# The way from the jetty head to each shop is clear and level.
 	var square := Vector3(59, 1.7, -66)
 	var routes: Array = [[game.Harbor.dock(3), square], [square, game.Harbor.BENCH], [square, game.Harbor.BOATYARD], [square, game.Harbor.TACKLE]]
@@ -449,11 +511,7 @@ func town() -> void:
 	game.reel.begin(18, 3, game.Catalog.FIGHT[18])
 	check(game.reel.half_width < sprat * .5, "a hammerhead's bar should be much narrower than a sprat's")
 	game.reel.active = false
-	# Taking the rod out set the cooler down; pick it up again (E beside it).
-	game.walker.position = game.deck.cooler.global_position + Vector3(.8, 0, 0)
-	game.walker.position.y = game.Harbor.ground(game.walker.position, 3)
-	await key(KEY_E)
-	check(game.cooler_place == game.Stow.CARRIED, "E beside the cooler in town should pick it up")
+	check(game.cooler_place == game.Stow.CARRIED, "the cooler should stay with you with the rod out")
 	# Boatyard: the Puffin is bought and becomes your boat; the Marigold ties up at the jetty.
 	game.walker.position = game.Harbor.BOATYARD
 	await key(KEY_E)

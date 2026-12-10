@@ -448,6 +448,8 @@ func update_world(dt: float) -> void:
 	hud.has_bait=baits_owned.has(true)
 	hud.room=Catalog.COOLER_ROOM[cooler_kind]
 	hud.cooler_kind=cooler_kind
+	hud.e_cue=e_ready()
+	hud.q_cue=walking and not inside and cooler_place==Stow.CARRIED and phase==Phase.SAIL and not cleaning.active
 	hud.load=cooler_load()
 	deck.fill(hold,scaled,fillets)
 	refresh_slots()
@@ -592,9 +594,6 @@ func sync_hand() -> void:
 
 func sync_cooler(in_hand: bool) -> void:
 	if cooler_place!=Stow.CARRIED: return
-	if walking and not inside and equipped()==ROD:
-		set_cooler_down()
-		return
 	var cooler:=deck.cooler
 	if cooler.get_parent()!=walker: cooler.reparent(walker,false)
 	# Carried in front in both hands, at its real size whatever the walker's scale.
@@ -964,6 +963,28 @@ func build_town() -> void:
 		label.modulate=Color(sign[3])
 		label.position=sign[1]
 		add_child(label)
+	# The fountain's spray: two tiers of falling drops in the square.
+	for at in Harbor.TOWN_SURFACE.data.get("fountain",[]):
+		var spray:=CPUParticles3D.new()
+		add_child(spray)
+		spray.position=Vector3(at[0],at[1],at[2])
+		spray.amount=160
+		spray.lifetime=1.1
+		spray.direction=Vector3.UP
+		spray.spread=28
+		spray.initial_velocity_min=1.6
+		spray.initial_velocity_max=2.1
+		spray.gravity=Vector3(0,-6,0)
+		var drop:=SphereMesh.new()
+		drop.radius=.025
+		drop.height=.05
+		drop.radial_segments=4
+		drop.rings=2
+		var wet:=StandardMaterial3D.new()
+		wet.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		wet.albedo_color=Color("#dff1f2")
+		drop.material=wet
+		spray.mesh=drop
 	for at in Harbor.TOWN_SURFACE.data.lamps:
 		lamps.append(bead(self,Vector3(at[0],at[1],at[2]),Vector3(.12,.16,.12),"ffd68d"))
 
@@ -1029,16 +1050,22 @@ func interact() -> void:
 	elif trading:
 		shop=""
 	elif not walking:
-		island=Harbor.nearest_dock(boat.position)
-		if boat.position.distance_to(Harbor.berth(island))>4.5: return
-		boat.position=Harbor.berth(island)
-		boat.rotation.y=0
-		set_ashore(true,Harbor.dock(island))
-	elif walker.position.distance_to(Harbor.dock(island))<2.7:
-		# Boarding takes the cooler along, so at the pier it comes before picking the cooler up.
-		set_ashore(false,walker.position)
+		var landing:Variant=Harbor.town_landing(boat.position)
+		if landing is Vector3:
+			# The town jetty takes a boat anywhere along its side; she stays where she lies.
+			island=Harbor.TOWN
+			set_ashore(true,landing)
+		else:
+			island=Harbor.nearest_dock(boat.position)
+			if island==Harbor.TOWN or boat.position.distance_to(Harbor.berth(island))>4.5: return
+			boat.position=Harbor.berth(island)
+			boat.rotation.y=0
+			set_ashore(true,Harbor.dock(island))
 	elif cooler_place==Stow.GROUND and walker.position.distance_to(deck.cooler.global_position)<1.9:
+		# Beside both the cooler and the boat, E picks up the cooler; the next E boards.
 		pick_up_cooler()
+	elif can_board():
+		set_ashore(false,walker.position)
 	elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2:
 		open_shop("market","Fresh bread and spring water.")
 	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BOATYARD)<3.0:
@@ -1051,6 +1078,28 @@ func interact() -> void:
 		enter_home(Cabin.ENTRY)
 	ui_tick=0
 	save_game()
+
+func can_board() -> bool:
+	if not walking or inside: return false
+	if walker.position.distance_to(Harbor.dock(island))<2.7: return true
+	return island==Harbor.TOWN and Vector2(walker.position.x-boat.position.x,walker.position.z-boat.position.z).length()<3.6
+
+# Whether E does something right now, for the small [E] cue by the hotbar.
+func e_ready() -> bool:
+	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or cleaning.active or hud.show_book: return false
+	if inside:
+		var local_feet:=walker.position-Cabin.ORIGIN
+		return local_feet.z>1.04 or Cabin.beside_bed(local_feet)
+	if trading: return false
+	if not walking:
+		if Harbor.town_landing(boat.position) is Vector3: return true
+		var near:=Harbor.nearest_dock(boat.position)
+		return near!=Harbor.TOWN and boat.position.distance_to(Harbor.berth(near))<=4.5
+	if cooler_place==Stow.GROUND and walker.position.distance_to(deck.cooler.global_position)<1.9: return true
+	if can_board(): return true
+	if island==0: return walker.position.distance_to(Harbor.MARKET)<3.2 or walker.position.distance_to(Harbor.HOME)<2.5
+	if island==Harbor.TOWN: return walker.position.distance_to(Harbor.BOATYARD)<3.0 or walker.position.distance_to(Harbor.TACKLE)<3.0 or walker.position.distance_to(Harbor.BENCH)<2.6
+	return false
 
 func update_camera(dt: float) -> void:
 	if inside or cleaning.active: return
@@ -1067,6 +1116,16 @@ func update_camera(dt: float) -> void:
 		front=Vector3(front.x,0,front.z).normalized()
 		eye=eye.lerp(box+Vector3(0,1.5,0)+front*.62,lean)
 		aim=aim.lerp(box+Vector3(0,.15,0),lean)
+	# In the town square the camera stays inside the ring of houses.
+	if walking and island==Harbor.TOWN:
+		var square:=Vector2(66,-93)
+		var feet:=Vector2(walker.position.x,walker.position.z)
+		var e2:=Vector2(eye.x,eye.z)
+		# Only where houses stand: the lane coming in from the south is open.
+		var lane:=absf(e2.x-square.x)<2.2 and e2.y>square.y
+		if feet.distance_to(square)<12.5 and e2.distance_to(square)>11.0 and not lane:
+			e2=square+(e2-square).limit_length(11.0)
+			eye=Vector3(e2.x,eye.y,e2.y)
 	camera.position = eye
 	camera.look_at(aim)
 
@@ -1113,6 +1172,9 @@ func _input(event: InputEvent) -> void:
 					if can_reach(i):
 						stow_loose(i)
 						break
+			KEY_Q:
+				# Ashore, Q sets the cooler down beside you.
+				if walking and not inside and cooler_place==Stow.CARRIED and handling() and not dragging: set_cooler_down()
 			KEY_B:
 				if equipped()==ROD and phase==Phase.SAIL: cycle_bait()
 			KEY_F: supply(true)
@@ -1138,7 +1200,7 @@ func _input(event: InputEvent) -> void:
 		if event.button_index==MOUSE_BUTTON_LEFT and phase==Phase.SAIL and not trading and not inside and not hud.show_book and not hud.chart and not hud.journal_rect.has_point(event.position) and hud.slot_at(event.position)<0:
 			# A click on the water within reach casts there; with the rod away, the click takes it out first.
 			var at: Variant=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(event.position),camera.project_ray_normal(event.position))
-			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at):
+			if at is Vector3 and Vector2(actor().position.x-at.x,actor().position.z-at.z).length()<=8 and Harbor.water(at) and clear_of_boats(at):
 				aim_point=at
 				aimed=true
 				taps=true
@@ -1200,15 +1262,20 @@ func update_wildlife() -> void:
 	for k in moored.size():
 		moored[k].position.y=.04*sin(clock*1.6+k*1.9)
 		moored[k].rotation.z=.018*sin(clock*1.3+k)
+	# Each fish keeps to its own loose loop round its home water, spread out and at its own depth, which drifts slowly.
 	for i in swimmers.size():
 		var group := floori(i/5.0)
 		var j := i%5
-		var a := clock*(.35+.04*group)+j*.67
-		var rx := 1.37+.15*j
-		var rz := .70+.14*j
+		var seed := float(i*7919%997)/997.0
+		var spread := Vector3(cos(seed*TAU),0,sin(seed*TAU))*(2.5+6.0*fmod(seed*3.7,1.0))
+		var a := clock*(.18+.09*fmod(seed*5.3,1.0))*(1.0 if j%2==0 else -1.0)+seed*TAU
+		var rx := 1.6+2.2*fmod(seed*2.9,1.0)
+		var rz := 1.0+1.8*fmod(seed*4.1,1.0)
+		var depth := -1.0-2.2*fmod(seed*6.7,1.0)-.45*sin(clock*.21+seed*9.0)
 		var fish := swimmers[i]
-		fish.position = SHOALS[group]+Vector3(rx*cos(a),-.88-.13*sin(2*a)-.052*j,rz*sin(a))
-		fish.rotation = Vector3(.08*sin(3*a),atan2(-rz*cos(a),-rx*sin(a))+.08*sin(clock*7+j),.035*sin(a))
+		fish.position = SHOALS[group]+spread+Vector3(rx*cos(a),depth,rz*sin(a))
+		var heading := atan2(-rz*cos(a),-rx*sin(a))+(0.0 if j%2==0 else PI)
+		fish.rotation = Vector3(.08*sin(3*a),heading+.08*sin(clock*7+j),.035*sin(a))
 	for i in gulls.size():
 		var a := clock*.10+i*2.2
 		var bird := gulls[i]
@@ -1325,8 +1392,15 @@ func cast_spot() -> Variant:
 	for angle in [0,.6,-.6,1.25,-1.25,PI,2.4,-2.4]:
 		for distance in [5.5,7.5,3.2]:
 			var spot:=Vector3(base.x+cos(yaw+angle)*distance,.02,base.z-sin(yaw+angle)*distance)
-			if Harbor.water(spot): return spot
+			if Harbor.water(spot) and clear_of_boats(spot): return spot
 	return null
+
+# The float must land in open water, never in your own boat or one tied up at the jetty.
+func clear_of_boats(spot: Vector3) -> bool:
+	var local:=boat.to_local(Vector3(spot.x,boat.position.y,spot.z))
+	var bow:float=2.34*[1.0,1.18,1.32][boat_kind]
+	if local.x>-2.6 and local.x<bow+.45 and absf(local.z)<1.45: return false
+	return not near_moored(spot)
 
 func idle_prompt() -> void:
 	if use_time>0:
@@ -1418,7 +1492,7 @@ func _physics_process(dt: float) -> void:
 					cast_at=point
 					var school:=-1
 					for i in SHOALS.size():
-						if cast_at.distance_to(SHOALS[i])<3.5: school=i
+						if Vector2(cast_at.x-SHOALS[i].x,cast_at.z-SHOALS[i].z).length()<7.0: school=i
 					target=Catalog.roll(cast_at,day_minutes<360 or day_minutes>1120,school,bait)
 					float_body.position=cast_from
 					float_body.show()

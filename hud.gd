@@ -24,6 +24,9 @@ var bait:=-1
 var has_bait:=false
 var room:=12
 var cooler_kind:=0
+# Small key cues: E when it does something here, Q to set the carried cooler down.
+var e_cue:=false
+var q_cue:=false
 const COOLER_LOOKS=[preload("res://assets/portraits/cooler.png"),preload("res://assets/portraits/cooler_tin.png"),preload("res://assets/portraits/cooler_ice.png")]
 var load:=0
 var hunger:=90.0
@@ -189,7 +192,16 @@ func slot_at(pos:Vector2) -> int:
 		if slot_rect(i).has_point(pos): return i
 	return -1
 
+func keycap(center: Vector2, key: String) -> void:
+	var r:=Rect2(center-Vector2(13,12),Vector2(26,24))
+	panel(r,GOLD,6)
+	panel(r.grow(-2),INK,5)
+	draw_string(sans,r.position+Vector2(0,17),key,HORIZONTAL_ALIGNMENT_CENTER,r.size.x,14,PAPER)
+
 func draw_hotbar() -> void:
+	if e_cue and not shop:
+		var last:=slot_rect(9)
+		keycap(Vector2(last.end.x+22,last.get_center().y),"E")
 	for i in slots.size():
 		var r:=slot_rect(i)
 		panel(r,GOLD if i==active_slot else Color("#4d6662"),7)
@@ -202,6 +214,7 @@ func draw_hotbar() -> void:
 		if id<Catalog.ROD: ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
 		# The cooler shows how full it is.
 		if id==Catalog.COOLER: draw_string(sans,r.position+Vector2(0,r.size.y-4),"%d/%d" % [load,room],HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-4,11,GOLD if load>=room else PAPER)
+		if q_cue and id==Catalog.COOLER and not shop: keycap(Vector2(r.get_center().x,r.position.y-18),"Q")
 	if can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [Catalog.BREAD,Catalog.WATER]:
 		var tip:=slot_rect(active_slot).get_center()-Vector2(36,55)
 		panel(Rect2(tip,Vector2(72,24)),INK,6)

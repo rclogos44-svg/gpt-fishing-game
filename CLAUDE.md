@@ -14,7 +14,7 @@ checks that nothing stands on the walkways, and plays Brindlemouth (the mainland
 and coolers, boatyard, and scaling and filleting a fish at the fish house bench), and prints only problems plus PASS or FAIL.
 `tools/playtest/quick.gd` renders just the town and the bench, for a fast look.
 Models are built in code: `tools/model_bay.py` (first harbor), `tools/sea_life.py` (newer fish), `tools/town_bay.py`
-(the town), `tools/fleet.py` (boats, coolers, knife); then `tools/item_portraits.py` for the hotbar pictures.
+(the town), `tools/fleet.py` (boats, coolers, knife), `tools/town_clearing.py` (clears hills behind the town); then `tools/item_portraits.py` for the hotbar pictures.
 It needs Godot 4.7 (set `GODOT`) and xvfb. After changing a model, run `godot --headless --path . --import` first:
 the playtest runs the game directly and would otherwise use the old import.
 
