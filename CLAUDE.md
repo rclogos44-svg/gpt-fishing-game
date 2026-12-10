@@ -18,6 +18,7 @@ Models are built in code: `tools/model_bay.py` (first harbor), `tools/sea_life.p
 (the tackle shop's room and bait displays), `tools/fleet.py` (boats, coolers, knife), `tools/town_clearing.py` (clears hills behind the town);
 then `tools/item_portraits.py` for the hotbar pictures, and `tools/cooler_portraits.gd` (run in Godot under xvfb) for the coolers'.
 `tools/playtest/look.gd` renders town views and walks into the tackle shop, for a quick look.
+`tools/playtest/board.gd OUT [ids]` lays catches on the fish house board (whole, then half scraped), for a look.
 It needs Godot 4.7 (set `GODOT`) and xvfb. After changing a model, run `godot --headless --path . --import` first:
 the playtest runs the game directly and would otherwise use the old import.
 

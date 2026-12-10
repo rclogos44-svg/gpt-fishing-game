@@ -641,6 +641,29 @@ func town() -> void:
 	await key(KEY_2)
 	check(game.money - before == expected and expected - game.Catalog.PRICE[13] > game.Catalog.PRICE[2] and game.cooler_load() == 0, "the filleted bass should sell for more than a whole one (got %d, expected %d)" % [game.money - before, expected])
 	await key(KEY_E)
+	# The octopus lies flat on the board, arms gathered behind it, and cuts like the rest.
+	game.hold[16] = 1
+	game.walker.position = game.Harbor.BENCH
+	game.start_cleaning()
+	await frames(3)
+	c.lay(16, false)
+	game.hold[16] -= 1
+	await frames(8)
+	var rise: float = c.lift - c.BOARD.y
+	check(c.stage == c.Stage.CUT and rise < .35, "the octopus should lie flat on the board, ready to cut (top %.2f above the board)" % rise)
+	await shot("bench_octopus")
+	for k in 6:
+		if c.stage != c.Stage.CUT: break
+		var ends: Array = c.cut_ends(c.current_cut)
+		await button(MOUSE_BUTTON_LEFT, true, ends[0].lerp(ends[1], .05))
+		for i in 8: await move(ends[0].lerp(ends[1], .05 + .9 * (i + 1) / 8.0), MOUSE_BUTTON_MASK_LEFT)
+		await button(MOUSE_BUTTON_LEFT, false, ends[1])
+		await frames(6)
+	check(cut_count(c) == c.cuts.size(), "every dotted line on the octopus should cut (%d of %d)" % [cut_count(c), c.cuts.size()])
+	await wait(2.0)
+	check(game.fillets[16] == 1, "the octopus portions should go in the cooler")
+	await key(KEY_E)
+	game.fillets[16] = 0
 	# Back aboard: the new boat sails from the town jetty.
 	game.walker.position = game.Harbor.dock(3)
 	await key(KEY_E)

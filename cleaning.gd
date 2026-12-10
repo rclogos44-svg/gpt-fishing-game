@@ -29,6 +29,8 @@ var sound:=AudioStreamPlayer.new()
 var overlay:=Control.new()
 var mask:Image
 var mask_tex:ImageTexture
+# Where the body is (not its thin fins and tail): the scales grow only there.
+var body_tex:ImageTexture
 var inside:=PackedByteArray()
 var inside_total:=1
 var cleared:=0
@@ -145,12 +147,9 @@ func lay(id: int, scales_off: bool) -> void:
 	clear_board()
 	species=id
 	from_scaled=scales_off
-	var model:Node3D=Catalog.MODELS[id].instantiate()
-	var meshes:=model.find_children("*","MeshInstance3D",true,false)
-	var shape:Mesh=(meshes[0] as MeshInstance3D).mesh
-	var arrays:=shape.surface_get_arrays(0)
+	board_shape=board_mesh(id)
+	var arrays:=board_shape.surface_get_arrays(0)
 	var points:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
-	model.free()
 	var box:=AABB(points[0],Vector3.ZERO)
 	for p in points: box=box.expand(p)
 	box_min=Vector2(box.position.x,box.position.y)-Vector2(.02,.02)
@@ -192,6 +191,10 @@ func lay(id: int, scales_off: bool) -> void:
 	mask=Image.create(MASK_W,MASK_H,false,Image.FORMAT_L8)
 	mask.fill(Color.WHITE if not scales_off else Color.BLACK)
 	mask_tex=ImageTexture.create_from_image(mask)
+	var body:=Image.create(MASK_W,MASK_H,false,Image.FORMAT_L8)
+	for gx in MASK_W:
+		for gy in MASK_H: body.set_pixel(gx,gy,Color.WHITE if inside[gy*MASK_W+gx]==1 else Color.BLACK)
+	body_tex=ImageTexture.create_from_image(body)
 	cleared=0
 	var s:=minf(1.42/box.size.x,.5/maxf(.01,box.size.y))
 	holder.scale=Vector3.ONE*s
@@ -207,22 +210,51 @@ func lay(id: int, scales_off: bool) -> void:
 		message="Drag the knife over the fish to scrape off the scales"
 	knife.show()
 
+# Some catches don't lie on their side like a fish. The octopus swims with its arms spread wide, so on the board it
+# lies on its belly seen from above, head towards the head end and arms gathered back behind it, flat on the wood.
+# Its mesh is turned that way once, here, for the board only (columns: where its own x, y and z go).
+const BOARD_POSE := {16: Basis(Vector3(-1,0,0),Vector3(0,0,.6),Vector3(0,.42,0))}
+var board_shape: Mesh
+var posed := {}
+
+func board_mesh(id: int) -> Mesh:
+	var model:Node3D=Catalog.MODELS[id].instantiate()
+	var shape:Mesh=(model.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D).mesh
+	model.free()
+	if not BOARD_POSE.has(id): return shape
+	if posed.has(id): return posed[id]
+	var turn:Basis=BOARD_POSE[id]
+	var bend:=turn.inverse().transposed()
+	var arrays:=shape.surface_get_arrays(0)
+	var points:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+	var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+	for i in points.size(): points[i]=turn*points[i]
+	for i in normals.size(): normals[i]=(bend*normals[i]).normalized()
+	arrays[Mesh.ARRAY_VERTEX]=points
+	arrays[Mesh.ARRAY_NORMAL]=normals
+	var turned:=ArrayMesh.new()
+	turned.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	posed[id]=turned
+	return turned
+
 func grid(p: Vector3) -> Vector2:
 	return Vector2((p.x-box_min.x)/box_size.x*MASK_W,(p.y-box_min.y)/box_size.y*MASK_H)
 
 func add_piece(lo: float, hi: float) -> Node3D:
-	var piece:Node3D=Catalog.MODELS[species].instantiate()
+	var piece:=MeshInstance3D.new()
+	piece.mesh=board_shape
 	holder.add_child(piece)
 	var material:=ShaderMaterial.new()
 	material.shader=preload("res://assets/clean.gdshader")
 	material.set_shader_parameter("coat_mask",mask_tex)
+	material.set_shader_parameter("body_mask",body_tex)
 	material.set_shader_parameter("box_min",box_min)
 	material.set_shader_parameter("box_size",box_size)
 	material.set_shader_parameter("scaly",species in Catalog.SCALY)
 	material.set_shader_parameter("clip_lo",lo)
 	material.set_shader_parameter("clip_hi",hi)
 	material.set_shader_parameter("flesh",Color("#f0b49a") if species in [8,9,10,15,17,18] else Color("#f4dfcf"))
-	for part in piece.find_children("*","MeshInstance3D",true,false): part.material_override=material
+	piece.material_override=material
 	piece.set_meta("lo",lo)
 	pieces.append(piece)
 	return piece
