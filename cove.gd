@@ -971,6 +971,10 @@ func set_boat(k:int) -> void:
 	boat.move_child(hull,0)
 	# The other boats you own, and those still for sale, lie along the jetty.
 	for k2 in moored.size(): moored[k2].visible=k2!=boat_kind
+	# The boat you take out waits off the end of the jetty head, clear of the moored ones, bow to open sea.
+	if island==Harbor.TOWN and is_node_ready():
+		boat.position=Harbor.berth(Harbor.TOWN)
+		boat.rotation.y=-PI/2
 
 func build_town() -> void:
 	var town:=painted(preload("res://assets/brindlemouth.glb"))
@@ -1584,6 +1588,9 @@ func navigate(dt: float) -> void:
 	var direction := Vector3(cos(boat.rotation.y),0,-sin(boat.rotation.y))
 	var p: Vector3 = boat.position+direction*dt*4.0*speed*float(Catalog.BOAT_SPEED[boat_kind])
 	if Harbor.water(p,1.15) and not near_moored(p): boat.position=p
+	elif not (Harbor.water(boat.position,1.15) and not near_moored(boat.position)) and Harbor.water(p):
+		# Already wedged against the jetty or another boat: let it sail free rather than stick.
+		boat.position=p
 
 # The boats lying along the jetty are solid: keep the hull clear of each one's length.
 func near_moored(p: Vector3) -> bool:

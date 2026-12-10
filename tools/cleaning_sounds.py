@@ -51,6 +51,21 @@ def slice_():
     save('slice.wav', out)
 
 
+def flick():
+    # One scale popping off under the blade: a tiny dry click with a short glassy ping, played many times a stroke.
+    n = int(RATE * .06)
+    out, prev = [], 0.0
+    for i in range(n):
+        t = i / RATE
+        noise = rng.uniform(-1, 1)
+        click = (noise - prev) * math.exp(-t / .0025)
+        prev = noise
+        ping = math.sin(2 * math.pi * 3400 * t) * math.exp(-t / .012) + .5 * math.sin(2 * math.pi * 5150 * t) * math.exp(-t / .007)
+        out.append(.55 * click + .35 * ping)
+    save('flick.wav', out)
+
+
 if __name__ == '__main__':
     scrape()
     slice_()
+    flick()

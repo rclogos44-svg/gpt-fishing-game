@@ -6,6 +6,7 @@ const Catalog=preload("res://fish_catalog.gd")
 const Harbor=preload("res://harbor.gd")
 const SCRAPE=preload("res://assets/audio/scrape.wav")
 const SLICE=preload("res://assets/audio/slice.wav")
+const FLICK=preload("res://assets/audio/flick.wav")
 const CHIME=preload("res://assets/audio/land.wav")
 enum Stage { PICK, SCALE, CUT, DONE }
 const BOARD:=Vector3(59.0,2.745,-70.4)
@@ -55,6 +56,30 @@ var message:=""
 var pick_rects: Array[Rect2]=[]
 var pick_ids: Array[int]=[]
 var lift:=0.0
+# The scales themselves: one small curved scale per spot on the flank, laid in overlapping rows like slates, each
+# flicking off on its own when the blade passes over it. Head at +x, so every scale's free edge points to the tail.
+const SCALE_COLUMNS:=30
+const FLYERS:=700
+var front_z:=PackedFloat32Array()
+var front_color:=PackedColorArray()
+var coat:MultiMeshInstance3D
+var scale_spot:=PackedVector2Array()
+var scale_on:=PackedByteArray()
+var scales_left:=0
+var flyers:=MultiMeshInstance3D.new()
+var fly_pos:=PackedVector3Array()
+var fly_vel:=PackedVector3Array()
+var fly_axis:=PackedVector3Array()
+var fly_age:=PackedFloat32Array()
+var fly_basis: Array[Basis]=[]
+var fly_next:=0
+var tick:=AudioStreamPlayer.new()
+var next_tick:=0.0
+var idle:=0.0
+var glowing:=false
+var scaled_wait:=-1.0
+var stroke_dir:=Vector3.RIGHT
+var last_hit:=Vector3.INF
 
 func _ready() -> void:
 	add_child(holder)
@@ -63,6 +88,26 @@ func _ready() -> void:
 	add_child(knife)
 	knife.hide()
 	add_child(sound)
+	add_child(tick)
+	tick.stream=FLICK
+	tick.max_polyphony=8
+	add_child(flyers)
+	flyers.top_level=true
+	var flying:=MultiMesh.new()
+	flying.transform_format=MultiMesh.TRANSFORM_3D
+	flying.use_colors=true
+	flying.use_custom_data=true
+	flying.mesh=scale_mesh()
+	flying.instance_count=FLYERS
+	for i in FLYERS: flying.set_instance_transform(i,Transform3D(Basis().scaled(Vector3.ZERO),Vector3.ZERO))
+	flyers.multimesh=flying
+	flyers.material_override=scale_material()
+	fly_pos.resize(FLYERS)
+	fly_vel.resize(FLYERS)
+	fly_axis.resize(FLYERS)
+	fly_age.resize(FLYERS)
+	fly_age.fill(99.0)
+	fly_basis.resize(FLYERS)
 	add_child(flecks)
 	flecks.emitting=false
 	flecks.amount=90
@@ -133,6 +178,13 @@ func finish() -> void:
 func clear_board() -> void:
 	for piece in pieces: piece.queue_free()
 	pieces.clear()
+	if coat!=null:
+		coat.queue_free()
+		coat=null
+	scale_spot.resize(0)
+	scale_on.resize(0)
+	scales_left=0
+	last_hit=Vector3.INF
 	knife.hide()
 	flecks.emitting=false
 	dragging=false
@@ -158,6 +210,10 @@ func lay(id: int, scales_off: bool) -> void:
 	# left out), filled into the mask's grid. Each column then knows the top and bottom of the body there.
 	inside.resize(MASK_W*MASK_H)
 	inside.fill(0)
+	front_z.resize(MASK_W*MASK_H)
+	front_z.fill(-INF)
+	front_color.resize(MASK_W*MASK_H)
+	var tints:PackedColorArray=arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR]!=null else PackedColorArray()
 	var order:PackedInt32Array=arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX]!=null else PackedInt32Array()
 	if order.is_empty():
 		order.resize(points.size())
@@ -174,7 +230,19 @@ func lay(id: int, scales_off: bool) -> void:
 		var hi:=pa.max(pb).max(pc).ceil()
 		for gx in range(maxi(0,int(lo.x)),mini(MASK_W-1,int(hi.x))+1):
 			for gy in range(maxi(0,int(lo.y)),mini(MASK_H-1,int(hi.y))+1):
-				if Geometry2D.point_is_inside_triangle(Vector2(gx+.5,gy+.5),pa,pb,pc): inside[gy*MASK_W+gx]=1
+				var q:=Vector2(gx+.5,gy+.5)
+				if not Geometry2D.point_is_inside_triangle(q,pa,pb,pc): continue
+				var at:=gy*MASK_W+gx
+				inside[at]=1
+				# How far out the skin stands here on the side facing up, and its colour.
+				var area:=(pb-pa).cross(pc-pa)
+				if absf(area)<.000001: continue
+				var wb:=(q-pa).cross(pc-pa)/area
+				var wc:=(pb-pa).cross(q-pa)/area
+				var z:=a.z+wb*(b.z-a.z)+wc*(c3.z-a.z)
+				if z>front_z[at]:
+					front_z[at]=z
+					if not tints.is_empty(): front_color[at]=tints[order[t]]*(1-wb-wc)+tints[order[t+1]]*wb+tints[order[t+2]]*wc
 	column_top.resize(MASK_W)
 	column_bottom.resize(MASK_W)
 	column_top.fill(-INF)
@@ -189,7 +257,8 @@ func lay(id: int, scales_off: bool) -> void:
 			column_bottom[gx]=minf(column_bottom[gx],y)
 	inside_total=maxi(1,inside_total)
 	mask=Image.create(MASK_W,MASK_H,false,Image.FORMAT_L8)
-	mask.fill(Color.WHITE if not scales_off else Color.BLACK)
+	# Real scales lie over the skin now, so the board's own painted coat stays off.
+	mask.fill(Color.BLACK)
 	mask_tex=ImageTexture.create_from_image(mask)
 	var body:=Image.create(MASK_W,MASK_H,false,Image.FORMAT_L8)
 	for gx in MASK_W:
@@ -207,7 +276,8 @@ func lay(id: int, scales_off: bool) -> void:
 	if scales_off or not id in Catalog.SCALY: start_cutting()
 	else:
 		stage=Stage.SCALE
-		message="Drag the knife over the fish to scrape off the scales"
+		grow_scales()
+		message="Drag the knife across the fish to flick the scales off"
 	knife.show()
 
 # Some catches don't lie on their side like a fish. The octopus swims with its arms spread wide, so on the board it
@@ -236,6 +306,162 @@ func board_mesh(id: int) -> Mesh:
 	turned.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	posed[id]=turned
 	return turned
+
+# One scale: a shallow cup, rounded at its free edge (-x) and straight where it tucks under the scale ahead (+x).
+# UV.x runs from 0 at the tucked-in edge to 1 at the free rim, for the shader's shading.
+static var scale_shape: ArrayMesh
+func scale_mesh() -> ArrayMesh:
+	if scale_shape: return scale_shape
+	var rim:=PackedVector2Array([Vector2(.45,-1.0),Vector2(.45,1.0)])
+	for k in 13:
+		var a:=PI/2+PI*k/12.0
+		rim.append(Vector2(cos(a)*.95-.05,sin(a)))
+	var centre:=Vector2(.1,0)
+	var points:=PackedVector3Array()
+	var normals:=PackedVector3Array()
+	var uvs:=PackedVector2Array()
+	var outline:=PackedVector2Array([rim[0],rim[1]])
+	outline.append_array(rim.slice(2))
+	for k in outline.size():
+		var p0:=outline[k]
+		var p1:=outline[(k+1)%outline.size()]
+		for p in [centre,p0,p1]:
+			var r:float=clampf(((p as Vector2)-centre).length(),0,1)
+			points.append(Vector3(p.x,p.y,.18*(1-r*r)))
+			normals.append(Vector3(-p.x*.3,-p.y*.3,1).normalized())
+			uvs.append(Vector2(clampf((.45-p.x)/1.45,0,1),0))
+	var arrays:=[]
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX]=points
+	arrays[Mesh.ARRAY_NORMAL]=normals
+	arrays[Mesh.ARRAY_TEX_UV]=uvs
+	scale_shape=ArrayMesh.new()
+	scale_shape.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return scale_shape
+
+func scale_material() -> ShaderMaterial:
+	var material:=ShaderMaterial.new()
+	material.shader=preload("res://assets/fish_scale.gdshader")
+	return material
+
+# Lay scales over the flank that faces up: columns head to tail, every other column half a scale down, each scale
+# following the curve of the body and a little proud of the one behind it towards the tail.
+func grow_scales() -> void:
+	var cell_x:=box_size.x/SCALE_COLUMNS
+	var cell_y:=cell_x*.8
+	var rows:=int(box_size.y/cell_y)+2
+	var spots:=[]
+	# The head is bare skin: scales start a little behind the eye and run back to where the tail fin begins.
+	var first:=0
+	var last:=MASK_W-1
+	while first<MASK_W-1 and column_top[first]==-INF: first+=1
+	while last>0 and column_top[last]==-INF: last-=1
+	var nose:=box_min.x+(last+1)/float(MASK_W)*box_size.x
+	var length:=nose-(box_min.x+first/float(MASK_W)*box_size.x)
+	var gill:=nose-.2*length
+	for col in SCALE_COLUMNS:
+		for row in rows:
+			var x:=box_min.x+(col+.5)*cell_x
+			var y:=box_min.y+(row+.5*(col%2))*cell_y
+			var gx:=int((x-box_min.x)/box_size.x*MASK_W)
+			var gy:=int((y-box_min.y)/box_size.y*MASK_H)
+			if gx<2 or gy<2 or gx>=MASK_W-2 or gy>=MASK_H-2: continue
+			var at:=gy*MASK_W+gx
+			if inside[at]==0 or front_z[at]==-INF or x>gill: continue
+			# Not right on the outline, where the body turns away: a scale there would stick out past the edge.
+			if inside[at-2]==0 or inside[at+2]==0 or inside[at-2*MASK_W]==0 or inside[at+2*MASK_W]==0: continue
+			# The slope of the skin here, from its height either side.
+			var px:=box_size.x/MASK_W
+			var py:=box_size.y/MASK_H
+			var dzdx:=0.0
+			var dzdy:=0.0
+			if front_z[at+1]!=-INF and front_z[at-1]!=-INF: dzdx=(front_z[at+1]-front_z[at-1])/(2*px)
+			if front_z[at+MASK_W]!=-INF and front_z[at-MASK_W]!=-INF: dzdy=(front_z[at+MASK_W]-front_z[at-MASK_W])/(2*py)
+			dzdx=clampf(dzdx,-1.0,1.0)
+			dzdy=clampf(dzdy,-1.0,1.0)
+			var n:=Vector3(-dzdx,-dzdy,1).normalized()
+			var t:=Vector3(1,0,dzdx).normalized()
+			var b:=n.cross(t).normalized()
+			t=b.cross(n).normalized()
+			var turn:=Basis(t,b,n)*Basis(Vector3.UP,.16)
+			var size:=Vector3(cell_x*1.0,cell_y*.74,cell_x*.45)
+			spots.append([Transform3D(turn.scaled(size),Vector3(x,y,front_z[at]+cell_x*(.05+.012*col))),front_color[at]])
+	var cover:=MultiMesh.new()
+	cover.transform_format=MultiMesh.TRANSFORM_3D
+	cover.use_colors=true
+	cover.use_custom_data=true
+	cover.mesh=scale_mesh()
+	cover.instance_count=spots.size()
+	scale_spot.resize(spots.size())
+	scale_on.resize(spots.size())
+	scale_on.fill(1)
+	for i in spots.size():
+		var place:Transform3D=spots[i][0]
+		cover.set_instance_transform(i,place)
+		var tint:Color=spots[i][1]
+		cover.set_instance_color(i,tint.lightened(randf_range(-.04,.06)))
+		cover.set_instance_custom_data(i,Color(0,randf(),0,0))
+		scale_spot[i]=Vector2(place.origin.x,place.origin.y)
+	coat=MultiMeshInstance3D.new()
+	coat.multimesh=cover
+	coat.material_override=scale_material()
+	holder.add_child(coat)
+	scales_left=spots.size()
+	inside_total=maxi(1,spots.size())
+	cleared=0
+	glowing=false
+	idle=0.0
+	scaled_wait=-1.0
+
+# A scale flicks off: it leaves the fish and tumbles away the way the blade was going, lands, and fades.
+func pop_scale(i: int) -> void:
+	scale_on[i]=0
+	scales_left-=1
+	cleared+=1
+	var cover:=coat.multimesh
+	var place:=coat.global_transform*cover.get_instance_transform(i)
+	var k:=fly_next
+	fly_next=(fly_next+1)%FLYERS
+	fly_pos[k]=place.origin
+	fly_basis[k]=place.basis
+	var push:=stroke_dir*randf_range(.35,1.1)+Vector3(randf_range(-.25,.25),randf_range(.7,1.5),randf_range(-.25,.25))
+	fly_vel[k]=push
+	fly_axis[k]=Vector3(randf_range(-1,1),randf_range(-1,1),randf_range(-1,1)).normalized()*randf_range(9,20)
+	fly_age[k]=0.0
+	flyers.multimesh.set_instance_color(k,cover.get_instance_color(i))
+	flyers.multimesh.set_instance_custom_data(k,cover.get_instance_custom_data(i)*Color(0,1,0,0))
+	cover.set_instance_transform(i,Transform3D(Basis().scaled(Vector3.ZERO),Vector3.ZERO))
+
+func fly(dt: float) -> void:
+	var cover:=flyers.multimesh
+	for k in FLYERS:
+		if fly_age[k]>2.0: continue
+		fly_age[k]+=dt
+		var v:=fly_vel[k]
+		v.y-=7.0*dt
+		var p:=fly_pos[k]+v*dt
+		# The board catches them, or the cobbles if they skitter off its edge.
+		var on_board:=absf(p.x-BOARD.x)<.85 and absf(p.z-BOARD.z)<.31
+		var floor_y:=BOARD.y+.004 if on_board else Harbor.TOWN_DOCK.y+.01
+		if p.y<floor_y:
+			p.y=floor_y
+			v=Vector3(v.x*.45,-v.y*.25,v.z*.45)
+			fly_axis[k]*=.4
+		fly_vel[k]=v
+		fly_pos[k]=p
+		if fly_axis[k].length()>.01: fly_basis[k]=Basis(fly_axis[k].normalized(),fly_axis[k].length()*dt)*fly_basis[k]
+		var fade:=clampf((2.0-fly_age[k])/.5,0,1)
+		cover.set_instance_transform(k,Transform3D(fly_basis[k].scaled(Vector3.ONE*fade) if fade<1 else fly_basis[k],p) if fly_age[k]<2.0 else Transform3D(Basis().scaled(Vector3.ZERO),Vector3.ZERO))
+
+# Nearly done, or after a pause, the scales still on the fish pulse gold so the missed spots are easy to find.
+func set_glow(on: bool) -> void:
+	if on==glowing or coat==null: return
+	glowing=on
+	for i in scale_on.size():
+		if scale_on[i]==1:
+			var data:=coat.multimesh.get_instance_custom_data(i)
+			data.r=1.0 if on else 0.0
+			coat.multimesh.set_instance_custom_data(i,data)
 
 func grid(p: Vector3) -> Vector2:
 	return Vector2((p.x-box_min.x)/box_size.x*MASK_W,(p.y-box_min.y)/box_size.y*MASK_H)
@@ -345,6 +571,7 @@ func handle(event: InputEvent) -> void:
 			else:
 				dragging=true
 				last_local=Vector2.INF
+				last_hit=Vector3.INF
 				last_t=-1.0
 		else:
 			dragging=false
@@ -362,50 +589,51 @@ func scrape(hit: Vector3, moved: float) -> void:
 	var at:=Vector2(local.x,local.y)
 	stroke_speed=lerpf(stroke_speed,moved,.5)
 	if last_local==Vector2.INF: last_local=at
-	# The blade is a strip across the fish, wide enough that a few passes clear it.
-	var reach:=Vector2(.05,.16)*maxf(1.0,box_size.x/1.6)
+	if last_hit!=Vector3.INF and hit.distance_to(last_hit)>.002:
+		stroke_dir=stroke_dir.lerp(Vector3(hit.x-last_hit.x,0,hit.z-last_hit.z).normalized(),.5).normalized()
+	last_hit=hit
+	# The blade is a strip across the fish: one long, firm stroke takes a whole band of scales.
+	var reach:=Vector2(.06,.17)*maxf(1.0,box_size.x/1.6)
 	var steps:=maxi(1,int(at.distance_to(last_local)/.015))
-	var changed:=false
+	var popped:=0
 	for k in steps+1:
 		var p:=last_local.lerp(at,k/float(steps))
-		var c0:=int((p.x-reach.x-box_min.x)/box_size.x*MASK_W)
-		var c1:=int((p.x+reach.x-box_min.x)/box_size.x*MASK_W)
-		var r0:=int((p.y-reach.y-box_min.y)/box_size.y*MASK_H)
-		var r1:=int((p.y+reach.y-box_min.y)/box_size.y*MASK_H)
-		for c in range(maxi(0,c0),mini(MASK_W-1,c1)+1):
-			for r in range(maxi(0,r0),mini(MASK_H-1,r1)+1):
-				var dx:=(box_min.x+(c+.5)/MASK_W*box_size.x-p.x)/reach.x
-				var dy:=(box_min.y+(r+.5)/MASK_H*box_size.y-p.y)/reach.y
-				if dx*dx+dy*dy>1.0: continue
-				if mask.get_pixel(c,r).r>.5:
-					mask.set_pixel(c,r,Color.BLACK)
-					changed=true
-					if inside[r*MASK_W+c]==1: cleared+=1
+		for i in scale_spot.size():
+			if scale_on[i]==0: continue
+			var d:=(scale_spot[i]-p)/reach
+			if d.length_squared()<=1.0:
+				pop_scale(i)
+				popped+=1
 	last_local=at
-	if changed:
-		mask_tex.update(mask)
-		flecks.global_position=hit+Vector3(0,.02,0)
-		flecks.emitting=true
+	if popped>0:
+		idle=0.0
+		if clock>=next_tick:
+			tick.pitch_scale=randf_range(.85,1.35)+clampf(stroke_speed/80.0,0,.25)
+			tick.volume_db=-15+minf(popped,6)*1.2
+			tick.play()
+			next_tick=clock+.028
 		if clock>=next_scrape:
 			sound.stream=SCRAPE
-			sound.pitch_scale=randf_range(.88,1.18)+clampf(stroke_speed/60.0,0,.3)
-			sound.volume_db=-12+clampf(stroke_speed/8.0,0,6)
+			sound.pitch_scale=randf_range(.95,1.2)
+			sound.volume_db=-19+clampf(stroke_speed/8.0,0,5)
 			sound.play()
-			next_scrape=clock+.075
+			next_scrape=clock+.11
 	else: flecks.emitting=false
-	if float(cleared)/inside_total>=SCALED_AT:
-		# The last few patches flick off on their own.
-		mask.fill(Color.BLACK)
-		mask_tex.update(mask)
-		cleared=inside_total
+	# The last few stragglers flick off on their own: room for error.
+	if scales_left>0 and scales_left<=maxi(2,int(.025*scale_spot.size())):
+		for i in scale_spot.size():
+			if scale_on[i]==1: pop_scale(i)
+	if scales_left<=0 and scaled_wait<0:
 		flecks.emitting=false
 		dragging=false
+		set_glow(false)
 		sound.stream=CHIME
 		sound.pitch_scale=1.15
 		sound.volume_db=-10
 		sound.play()
-		start_cutting()
-		message="Scaled! Now cut along the dotted lines"
+		message="Scaled clean!"
+		# A moment to watch the last scales land before the knife turns to the cuts.
+		scaled_wait=.7
 
 func slice(pos: Vector2) -> void:
 	var ends:=cut_ends(current_cut)
@@ -454,6 +682,16 @@ func spread_pieces() -> void:
 func advance(dt: float) -> void:
 	clock+=dt
 	place_camera()
+	fly(dt)
+	if stage==Stage.SCALE and coat!=null:
+		idle+=dt
+		set_glow(scales_left>0 and (cleared>=.8*scale_spot.size() or (cleared>0 and idle>1.6)))
+		if scaled_wait>=0:
+			scaled_wait-=dt
+			if scaled_wait<0:
+				scaled_wait=-1.0
+				start_cutting()
+				message="Scaled! Now cut along the dotted lines"
 	if stage==Stage.PICK:
 		knife.hide()
 	else:
@@ -464,7 +702,7 @@ func advance(dt: float) -> void:
 			# Cutting, it stands on its edge along the line, and dips into the fish while the button is held.
 			var turn:Basis
 			if stage==Stage.SCALE:
-				var rock:=.18*sin(clock*38) if dragging and flecks.emitting else 0.0
+				var rock:=.18*sin(clock*38) if dragging and idle<.12 else 0.0
 				turn=Basis(Vector3.UP,PI/2+.35)*Basis(Vector3.RIGHT,-1.05+rock)
 			else:
 				turn=Basis(Vector3.UP,PI/2)*Basis(Vector3.FORWARD,.12)
@@ -532,10 +770,12 @@ func draw_overlay() -> void:
 			var label:=str(game.hold[id]) if game.hold[id]>0 else "scaled"
 			overlay.draw_string(font,r.position+Vector2(0,r.size.y-6),label,HORIZONTAL_ALIGNMENT_CENTER,r.size.x,12,gold if game.hold[id]==0 else paper)
 	elif stage==Stage.SCALE:
-		var bar:=Rect2(Vector2(size.x*.5-110,size.y-48),Vector2(220,10))
-		panel(bar.grow(4),Color("#173b40ef"),7)
-		var fraction:=clampf(float(cleared)/inside_total/SCALED_AT,0,1)
+		var bar:=Rect2(Vector2(size.x*.5-110,size.y-122),Vector2(220,10))
+		panel(Rect2(bar.position-Vector2(10,30),bar.size+Vector2(20,40)),Color("#173b40ef"),9)
+		var fraction:=clampf(float(cleared)/inside_total,0,1)
 		panel(Rect2(bar.position,Vector2(bar.size.x*fraction,bar.size.y)),Color("#acf4d5"),4)
+		var left:="%d scales left" % scales_left if scales_left>0 else "Clean!"
+		overlay.draw_string(font,Vector2(bar.position.x,bar.position.y-9),left,HORIZONTAL_ALIGNMENT_CENTER,bar.size.x,14,gold if glowing else paper)
 	elif stage==Stage.CUT:
 		# Every cut still to make is a dotted white line; the next one is brighter, and fills in as the knife runs along it.
 		for k in cuts.size():

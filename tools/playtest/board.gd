@@ -30,10 +30,20 @@ func run(ids: Array) -> void:
 		await frames(8)
 		root.get_texture().get_image().save_png("%s/%02d_%s.png" % [out, id, game.Catalog.KEYS[id]])
 		if c.stage == c.Stage.SCALE:
-			# Scrape the left half to show both coats.
-			for gx in c.MASK_W / 2:
-				for gy in c.MASK_H: c.mask.set_pixel(gx, gy, Color.BLACK)
-			c.mask_tex.update(c.mask)
-			await frames(4)
+			# Flick the scales off the tail half to show both, and catch them in the air.
+			c.stroke_dir = Vector3(-1, 0, 0)
+			var middle: float = c.box_min.x + c.box_size.x * .5
+			for i in c.scale_spot.size():
+				if c.scale_spot[i].x < middle: c.pop_scale(i)
+			await frames(2)
 			root.get_texture().get_image().save_png("%s/%02d_%s_half.png" % [out, id, game.Catalog.KEYS[id]])
+			# Then all but a few, which glow gold.
+			var keep := 0
+			for i in c.scale_spot.size():
+				if c.scale_on[i] == 1:
+					keep += 1
+					if keep > 6: c.pop_scale(i)
+			c.idle = 2.0
+			await frames(30)
+			root.get_texture().get_image().save_png("%s/%02d_%s_left.png" % [out, id, game.Catalog.KEYS[id]])
 	quit()

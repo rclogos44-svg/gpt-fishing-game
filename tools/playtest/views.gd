@@ -585,6 +585,18 @@ func town() -> void:
 	var before: int = game.money
 	await key(KEY_2)
 	check(game.boat_kind == 1 and game.boats_owned[1] and game.money == before - 320 and game.moored[0].visible and not game.moored[1].visible, "buying the Puffin should make it your boat and moor the Marigold")
+	await key(KEY_3)
+	check(game.boat_kind == 2, "buying the Kittiwake should make it your boat")
+	check(game.Harbor.water(game.boat.position, 1.15) and not game.near_moored(game.boat.position), "a new boat should wait in clear water, not jammed against the moored ones")
+	var from: Vector3 = game.boat.position
+	game.walking = false
+	game.speed = 1.0
+	for i in 20: game.navigate(1.0 / 30.0)
+	game.walking = true
+	check(game.boat.position.distance_to(from) > .5, "the new boat should sail away from its berth (moved %.2f)" % game.boat.position.distance_to(from))
+	game.boat.position = from
+	await key(KEY_2)
+	check(game.boat_kind == 1, "taking the Puffin back out should work")
 	await key(KEY_E)
 	# The cooler holds only so many fish.
 	game.hold.fill(0)
@@ -614,7 +626,23 @@ func town() -> void:
 			await move(a.lerp(b, t if row % 2 == 0 else 1.0 - t) + Vector2(0, (row - 2.5) * 30), MOUSE_BUTTON_MASK_LEFT)
 			if row == 2 and i == 6: await shot("bench_scaling")
 	await button(MOUSE_BUTTON_LEFT, false, b)
-	check(c.stage == c.Stage.CUT, "scraping the whole fish should take its scales off (%d%%)" % roundi(100.0 * c.cleared / c.inside_total))
+	# A few stragglers may be left: they glow gold, and a quick stroke over each takes them off.
+	if c.scales_left > 0:
+		await wait(.3)
+		check(c.glowing, "the scales still left should glow gold once most are off")
+		await shot("bench_stragglers")
+		for i in c.scale_spot.size():
+			if c.scales_left == 0: break
+			if c.scale_on[i] == 0: continue
+			var spot: Vector3 = c.coat.global_transform * Vector3(c.scale_spot[i].x, c.scale_spot[i].y, 0)
+			var at: Vector2 = screen(Vector3(spot.x, c.lift, spot.z))
+			await button(MOUSE_BUTTON_LEFT, true, at + Vector2(-14, 0))
+			await move(at, MOUSE_BUTTON_MASK_LEFT)
+			await move(at + Vector2(14, 0), MOUSE_BUTTON_MASK_LEFT)
+			await button(MOUSE_BUTTON_LEFT, false, at + Vector2(14, 0))
+	check(c.scales_left == 0 and c.cleared > 150, "scraping the whole fish should flick every scale off (%d left of %d)" % [c.scales_left, c.inside_total])
+	await wait(1.0)
+	check(c.stage == c.Stage.CUT, "once clean, the bench should move on to the cuts")
 	await frames(5)
 	await shot("bench_lines")
 	var cuts: int = 0
