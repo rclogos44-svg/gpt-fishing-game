@@ -634,8 +634,7 @@ func town() -> void:
 		for i in c.scale_spot.size():
 			if c.scales_left == 0: break
 			if c.scale_on[i] == 0: continue
-			var spot: Vector3 = c.coat.global_transform * Vector3(c.scale_spot[i].x, c.scale_spot[i].y, 0)
-			var at: Vector2 = screen(Vector3(spot.x, c.lift, spot.z))
+			var at: Vector2 = screen(c.scale_world[i])
 			await button(MOUSE_BUTTON_LEFT, true, at + Vector2(-14, 0))
 			await move(at, MOUSE_BUTTON_MASK_LEFT)
 			await move(at + Vector2(14, 0), MOUSE_BUTTON_MASK_LEFT)

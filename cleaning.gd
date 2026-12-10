@@ -58,12 +58,13 @@ var pick_ids: Array[int]=[]
 var lift:=0.0
 # The scales themselves: one small curved scale per spot on the flank, laid in overlapping rows like slates, each
 # flicking off on its own when the blade passes over it. Head at +x, so every scale's free edge points to the tail.
-const SCALE_COLUMNS:=30
+const SCALE_COLUMNS:=40
 const FLYERS:=700
 var front_z:=PackedFloat32Array()
 var front_color:=PackedColorArray()
-var coat:MultiMeshInstance3D
 var scale_spot:=PackedVector2Array()
+var scale_world:=PackedVector3Array()
+var last_screen:=Vector2.INF
 var scale_on:=PackedByteArray()
 var scales_left:=0
 var flyers:=MultiMeshInstance3D.new()
@@ -178,11 +179,10 @@ func finish() -> void:
 func clear_board() -> void:
 	for piece in pieces: piece.queue_free()
 	pieces.clear()
-	if coat!=null:
-		coat.queue_free()
-		coat=null
 	scale_spot.resize(0)
+	scale_world.resize(0)
 	scale_on.resize(0)
+	cell_index.clear()
 	scales_left=0
 	last_hit=Vector3.INF
 	knife.hide()
@@ -327,7 +327,7 @@ func scale_mesh() -> ArrayMesh:
 		var p1:=outline[(k+1)%outline.size()]
 		for p in [centre,p0,p1]:
 			var r:float=clampf(((p as Vector2)-centre).length(),0,1)
-			points.append(Vector3(p.x,p.y,.18*(1-r*r)))
+			points.append(Vector3(p.x,p.y,.07*(1-r*r)))
 			normals.append(Vector3(-p.x*.3,-p.y*.3,1).normalized())
 			uvs.append(Vector2(clampf((.45-p.x)/1.45,0,1),0))
 	var arrays:=[]
@@ -344,68 +344,76 @@ func scale_material() -> ShaderMaterial:
 	material.shader=preload("res://assets/fish_scale.gdshader")
 	return material
 
-# Lay scales over the flank that faces up: columns head to tail, every other column half a scale down, each scale
-# following the curve of the body and a little proud of the one behind it towards the tail.
+# The scales are part of the fish's skin: the board's paint draws them in overlapping rows over the whole body, and
+# a small grid says which are still on, one cell per scale. A scale the blade passes over pops out of its cell and
+# flies off as a little curved chip, the same colour, so the coat looks like skin yet comes off scale by scale.
+var cells:Image
+var cells_tex:ImageTexture
+var cell_count:=Vector2i.ZERO
+var scale_basis: Array[Basis]=[]
+var scale_tint:=PackedColorArray()
+
 func grow_scales() -> void:
-	var cell_x:=box_size.x/SCALE_COLUMNS
-	var cell_y:=cell_x*.8
-	var rows:=int(box_size.y/cell_y)+2
-	var spots:=[]
-	# The head is bare skin: scales start a little behind the eye and run back to where the tail fin begins.
-	var first:=0
-	var last:=MASK_W-1
-	while first<MASK_W-1 and column_top[first]==-INF: first+=1
-	while last>0 and column_top[last]==-INF: last-=1
-	var nose:=box_min.x+(last+1)/float(MASK_W)*box_size.x
-	var length:=nose-(box_min.x+first/float(MASK_W)*box_size.x)
-	var gill:=nose-.2*length
-	for col in SCALE_COLUMNS:
-		for row in rows:
-			var x:=box_min.x+(col+.5)*cell_x
-			var y:=box_min.y+(row+.5*(col%2))*cell_y
-			var gx:=int((x-box_min.x)/box_size.x*MASK_W)
-			var gy:=int((y-box_min.y)/box_size.y*MASK_H)
-			if gx<2 or gy<2 or gx>=MASK_W-2 or gy>=MASK_H-2: continue
-			var at:=gy*MASK_W+gx
-			if inside[at]==0 or front_z[at]==-INF or x>gill: continue
-			# Not right on the outline, where the body turns away: a scale there would stick out past the edge.
-			if inside[at-2]==0 or inside[at+2]==0 or inside[at-2*MASK_W]==0 or inside[at+2*MASK_W]==0: continue
-			# The slope of the skin here, from its height either side.
-			var px:=box_size.x/MASK_W
-			var py:=box_size.y/MASK_H
+	var cols:=SCALE_COLUMNS
+	var k:=cols*box_size.y/box_size.x*1.15
+	var rows:=int(ceil(k))+2
+	cell_count=Vector2i(cols,rows)
+	cells=Image.create(cols,rows,false,Image.FORMAT_L8)
+	cells.fill(Color.BLACK)
+	var spots:=PackedVector2Array()
+	var worlds:=PackedVector3Array()
+	scale_basis.clear()
+	scale_tint.resize(0)
+	var px:=box_size.x/MASK_W
+	var py:=box_size.y/MASK_H
+	var cell_x:=box_size.x/cols
+	var cell_y:=box_size.y/k
+	for cx in cols:
+		for cy in rows:
+			# The cell's middle, and four points round it: a scale counts if any of them is on the body.
+			var u:=(cx+.5)/cols
+			var v:=(cy+.5-.5*(cx%2))/k
+			var best:=-1
+			for o: Vector2 in [Vector2.ZERO,Vector2(-.3,-.3),Vector2(.3,-.3),Vector2(-.3,.3),Vector2(.3,.3)]:
+				var x:=box_min.x+(u+o.x/cols)*box_size.x
+				var y:=box_min.y+(v+o.y/k)*box_size.y
+				var gx:=int((x-box_min.x)/px)
+				var gy:=int((y-box_min.y)/py)
+				if gx<1 or gy<1 or gx>=MASK_W-1 or gy>=MASK_H-1: continue
+				var at:=gy*MASK_W+gx
+				if inside[at]==1 and front_z[at]!=-INF:
+					best=at
+					break
+			if best<0: continue
+			cells.set_pixel(cx,cy,Color.WHITE)
+			var gx2:=best%MASK_W
+			var gy2:=best/MASK_W
+			var x2:=box_min.x+(gx2+.5)*px
+			var y2:=box_min.y+(gy2+.5)*py
 			var dzdx:=0.0
 			var dzdy:=0.0
-			if front_z[at+1]!=-INF and front_z[at-1]!=-INF: dzdx=(front_z[at+1]-front_z[at-1])/(2*px)
-			if front_z[at+MASK_W]!=-INF and front_z[at-MASK_W]!=-INF: dzdy=(front_z[at+MASK_W]-front_z[at-MASK_W])/(2*py)
-			dzdx=clampf(dzdx,-1.0,1.0)
-			dzdy=clampf(dzdy,-1.0,1.0)
+			if front_z[best+1]!=-INF and front_z[best-1]!=-INF: dzdx=clampf((front_z[best+1]-front_z[best-1])/(2*px),-1.2,1.2)
+			if front_z[best+MASK_W]!=-INF and front_z[best-MASK_W]!=-INF: dzdy=clampf((front_z[best+MASK_W]-front_z[best-MASK_W])/(2*py),-1.2,1.2)
 			var n:=Vector3(-dzdx,-dzdy,1).normalized()
 			var t:=Vector3(1,0,dzdx).normalized()
 			var b:=n.cross(t).normalized()
 			t=b.cross(n).normalized()
-			var turn:=Basis(t,b,n)*Basis(Vector3.UP,.16)
-			var size:=Vector3(cell_x*1.0,cell_y*.74,cell_x*.45)
-			spots.append([Transform3D(turn.scaled(size),Vector3(x,y,front_z[at]+cell_x*(.05+.012*col))),front_color[at]])
-	var cover:=MultiMesh.new()
-	cover.transform_format=MultiMesh.TRANSFORM_3D
-	cover.use_colors=true
-	cover.use_custom_data=true
-	cover.mesh=scale_mesh()
-	cover.instance_count=spots.size()
-	scale_spot.resize(spots.size())
+			scale_basis.append(Basis(t,b,n).scaled(Vector3(cell_x*.9,cell_y*.75,cell_x*.5)))
+			scale_tint.append(front_color[best])
+			spots.append(Vector2(x2,y2))
+			worlds.append(holder.global_transform*Vector3(x2,y2,front_z[best]))
+			cell_index.append(Vector2i(cx,cy))
+	cells_tex=ImageTexture.create_from_image(cells)
+	scale_spot=spots
+	scale_world=worlds
 	scale_on.resize(spots.size())
 	scale_on.fill(1)
-	for i in spots.size():
-		var place:Transform3D=spots[i][0]
-		cover.set_instance_transform(i,place)
-		var tint:Color=spots[i][1]
-		cover.set_instance_color(i,tint.lightened(randf_range(-.04,.06)))
-		cover.set_instance_custom_data(i,Color(0,randf(),0,0))
-		scale_spot[i]=Vector2(place.origin.x,place.origin.y)
-	coat=MultiMeshInstance3D.new()
-	coat.multimesh=cover
-	coat.material_override=scale_material()
-	holder.add_child(coat)
+	for piece in pieces:
+		var material:ShaderMaterial=piece.material_override
+		material.set_shader_parameter("scale_cells",cells_tex)
+		material.set_shader_parameter("cell_count",Vector2(cell_count))
+		material.set_shader_parameter("cell_rows",k)
+		material.set_shader_parameter("real_scales",true)
 	scales_left=spots.size()
 	inside_total=maxi(1,spots.size())
 	cleared=0
@@ -413,24 +421,31 @@ func grow_scales() -> void:
 	idle=0.0
 	scaled_wait=-1.0
 
-# A scale flicks off: it leaves the fish and tumbles away the way the blade was going, lands, and fades.
+var cell_index: Array[Vector2i]=[]
+var cells_dirty:=false
+
+# A scale flicks off: its cell goes bare, and a chip of it tumbles away the way the blade went, lands, and fades.
 func pop_scale(i: int) -> void:
 	scale_on[i]=0
 	scales_left-=1
 	cleared+=1
-	var cover:=coat.multimesh
-	var place:=coat.global_transform*cover.get_instance_transform(i)
+	cells.set_pixelv(cell_index[i],Color.BLACK)
+	cells_dirty=true
 	var k:=fly_next
 	fly_next=(fly_next+1)%FLYERS
-	fly_pos[k]=place.origin
-	fly_basis[k]=place.basis
+	fly_pos[k]=scale_world[i]
+	fly_basis[k]=holder.global_basis*scale_basis[i]
 	var push:=stroke_dir*randf_range(.35,1.1)+Vector3(randf_range(-.25,.25),randf_range(.7,1.5),randf_range(-.25,.25))
 	fly_vel[k]=push
 	fly_axis[k]=Vector3(randf_range(-1,1),randf_range(-1,1),randf_range(-1,1)).normalized()*randf_range(9,20)
 	fly_age[k]=0.0
-	flyers.multimesh.set_instance_color(k,cover.get_instance_color(i))
-	flyers.multimesh.set_instance_custom_data(k,cover.get_instance_custom_data(i)*Color(0,1,0,0))
-	cover.set_instance_transform(i,Transform3D(Basis().scaled(Vector3.ZERO),Vector3.ZERO))
+	flyers.multimesh.set_instance_color(k,scale_tint[i])
+	flyers.multimesh.set_instance_custom_data(k,Color(0,randf(),0,0))
+
+func refresh_cells() -> void:
+	if cells_dirty and cells_tex:
+		cells_tex.update(cells)
+		cells_dirty=false
 
 func fly(dt: float) -> void:
 	var cover:=flyers.multimesh
@@ -455,13 +470,9 @@ func fly(dt: float) -> void:
 
 # Nearly done, or after a pause, the scales still on the fish pulse gold so the missed spots are easy to find.
 func set_glow(on: bool) -> void:
-	if on==glowing or coat==null: return
+	if on==glowing: return
 	glowing=on
-	for i in scale_on.size():
-		if scale_on[i]==1:
-			var data:=coat.multimesh.get_instance_custom_data(i)
-			data.r=1.0 if on else 0.0
-			coat.multimesh.set_instance_custom_data(i,data)
+	for piece in pieces: (piece.material_override as ShaderMaterial).set_shader_parameter("glow",1.0 if on else 0.0)
 
 func grid(p: Vector3) -> Vector2:
 	return Vector2((p.x-box_min.x)/box_size.x*MASK_W,(p.y-box_min.y)/box_size.y*MASK_H)
@@ -572,6 +583,11 @@ func handle(event: InputEvent) -> void:
 				dragging=true
 				last_local=Vector2.INF
 				last_hit=Vector3.INF
+				last_screen=Vector2.INF
+				# A press alone already takes off what's under the blade.
+				if stage==Stage.SCALE:
+					var at:Variant=pointer_on_fish(event.position)
+					if at is Vector3: scrape(at,0.0,event.position)
 				last_t=-1.0
 		else:
 			dragging=false
@@ -580,31 +596,31 @@ func handle(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and dragging:
 		var hit:Variant=pointer_on_fish(event.position)
 		if hit is Vector3:
-			if stage==Stage.SCALE: scrape(hit,event.relative.length())
+			if stage==Stage.SCALE: scrape(hit,event.relative.length(),event.position)
 			elif stage==Stage.CUT: slice(event.position)
 	overlay.queue_redraw()
 
-func scrape(hit: Vector3, moved: float) -> void:
-	var local:Vector3=pieces[0].to_local(hit)
-	var at:=Vector2(local.x,local.y)
+func scrape(hit: Vector3, moved: float, pos: Vector2) -> void:
 	stroke_speed=lerpf(stroke_speed,moved,.5)
-	if last_local==Vector2.INF: last_local=at
 	if last_hit!=Vector3.INF and hit.distance_to(last_hit)>.002:
 		stroke_dir=stroke_dir.lerp(Vector3(hit.x-last_hit.x,0,hit.z-last_hit.z).normalized(),.5).normalized()
 	last_hit=hit
-	# The blade is a strip across the fish: one long, firm stroke takes a whole band of scales.
-	var reach:=Vector2(.06,.17)*maxf(1.0,box_size.x/1.6)
-	var steps:=maxi(1,int(at.distance_to(last_local)/.015))
+	if last_screen==Vector2.INF: last_screen=pos
+	# Where the scales are is judged on screen, along the whole stretch the pointer moved since last time: every
+	# scale the blade passes over comes off, high on a gurnard's back or low on its belly alike. The blade is a broad
+	# strip held across the fish, so it reaches further up and down than along.
+	var cam:Camera3D=game.camera
+	var reach:=Vector2(.05,.085)*overlay.size.y
 	var popped:=0
-	for k in steps+1:
-		var p:=last_local.lerp(at,k/float(steps))
-		for i in scale_spot.size():
-			if scale_on[i]==0: continue
-			var d:=(scale_spot[i]-p)/reach
-			if d.length_squared()<=1.0:
-				pop_scale(i)
-				popped+=1
-	last_local=at
+	for i in scale_world.size():
+		if scale_on[i]==0: continue
+		var spot:=cam.unproject_position(scale_world[i])
+		var near:=Geometry2D.get_closest_point_to_segment(spot,last_screen,pos)
+		var d:=(spot-near)/reach
+		if d.length_squared()<=1.0:
+			pop_scale(i)
+			popped+=1
+	last_screen=pos
 	if popped>0:
 		idle=0.0
 		if clock>=next_tick:
@@ -683,7 +699,8 @@ func advance(dt: float) -> void:
 	clock+=dt
 	place_camera()
 	fly(dt)
-	if stage==Stage.SCALE and coat!=null:
+	refresh_cells()
+	if stage==Stage.SCALE and not scale_spot.is_empty():
 		idle+=dt
 		set_glow(scales_left>0 and (cleared>=.8*scale_spot.size() or (cleared>0 and idle>1.6)))
 		if scaled_wait>=0:

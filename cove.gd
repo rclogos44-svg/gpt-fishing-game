@@ -94,6 +94,7 @@ var tackle_room := TackleRoom.new()
 var in_tackle := false
 var tackle_door: Node3D
 var through_door := false
+var turn_from := 0.0
 var card_item := -1
 # The fish buyer at the fish house, under the canopy beside the bench.
 const BUYER := Vector3(62.3,1.7,-71.0)
@@ -1026,7 +1027,6 @@ func build_town() -> void:
 	tackle_door=painted(preload("res://assets/tackle_door.glb"))
 	add_child(tackle_door)
 	tackle_door.position=Vector3(hinge[0],hinge[1],hinge[2])
-	camera_solid(tackle_door)
 
 func add_townsfolk() -> void:
 	stroll_paint=mat_cache["boat_paint"].duplicate()
@@ -1110,11 +1110,19 @@ func enter_tackle() -> void:
 	var hinge:=tackle_door.position
 	var mouth:=Vector3(hinge.x+.56,1.7,-72.35)
 	var lobby:=Vector3(hinge.x+.56,1.7,-73.75)
-	walker.rotation.y=atan2(mouth.x-walker.position.x,mouth.z-walker.position.z)
+	# First round to the front of the door (never through the bay windows either side), then turn to it, walk up
+	# as it swings in, and on through. Every turn goes the short way round.
+	var front:=Vector3(mouth.x,1.7,-71.55)
 	var go:=create_tween()
-	go.tween_property(tackle_door,"rotation:y",1.5,.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	var lead:=Vector2(front.x-walker.position.x,front.z-walker.position.z)
+	if lead.length()>.15:
+		var toward:=atan2(lead.x,lead.y)
+		go.tween_property(walker,"rotation:y",walker.rotation.y+wrapf(toward-walker.rotation.y,-PI,PI),.1)
+		go.parallel().tween_property(walker,"position",front,clampf(lead.length()/3.3,.12,.6))
+	go.tween_callback(func(): turn_from=walker.rotation.y)
+	go.tween_method(func(t: float): walker.rotation.y=lerp_angle(turn_from,PI,t),0.0,1.0,.1)
+	go.parallel().tween_property(tackle_door,"rotation:y",1.5,.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	go.parallel().tween_property(walker,"position",mouth,.3)
-	go.tween_property(walker,"rotation:y",PI,.08)
 	go.tween_property(walker,"position",lobby,.32)
 	go.tween_callback(arrive_in_tackle)
 	go.tween_property(tackle_door,"rotation:y",0.0,.3)
@@ -1147,8 +1155,8 @@ func leave_tackle() -> void:
 	through_door=true
 	card_item=-1
 	var out:=create_tween()
-	walker.rotation.y=0.0
-	out.tween_property(walker,"position",TackleRoom.ORIGIN+TackleRoom.DOOR+Vector3(0,0,.2),.22)
+	out.tween_property(walker,"rotation:y",walker.rotation.y+wrapf(0.0-walker.rotation.y,-PI,PI),.1)
+	out.parallel().tween_property(walker,"position",TackleRoom.ORIGIN+TackleRoom.DOOR+Vector3(0,0,.2),.22)
 	out.tween_callback(step_out_of_tackle)
 
 func step_out_of_tackle() -> void:
@@ -1329,7 +1337,8 @@ func keep_camera_clear(pivot: Vector3, eye: Vector3, dt: float) -> Vector3:
 
 func update_camera(dt: float) -> void:
 	if inside or cleaning.active: return
-	frame = frame.lerp(actor().position,1-exp(-dt*4.0))
+	# Going through the shop door the camera holds still on the doorstep and lets you walk in.
+	if not through_door: frame = frame.lerp(actor().position,1-exp(-dt*4.0))
 	var offset := (Vector3(0,6.1,7.7) if walking else Vector3(0,5.7,10.5))*camera_distance
 	var eye := frame+offset.rotated(Vector3.RIGHT,view_pitch).rotated(Vector3.UP,view_yaw)
 	var aim := frame+Vector3(0,1.63,-3.9).rotated(Vector3.UP,view_yaw)
@@ -1352,7 +1361,9 @@ func update_camera(dt: float) -> void:
 		if feet.distance_to(square)<12.5 and e2.distance_to(square)>11.0 and not lane:
 			e2=square+(e2-square).limit_length(11.0)
 			eye=Vector3(e2.x,eye.y,e2.y)
-	if cooler_focus<.5:
+	if through_door:
+		eye=(frame+Vector3(0,1.15,0)).lerp(eye,camera_pull)
+	elif cooler_focus<.5:
 		eye=keep_camera_clear(actor().position+Vector3(0,1.15,0),eye,dt)
 	camera.position = eye
 	camera.look_at(aim)

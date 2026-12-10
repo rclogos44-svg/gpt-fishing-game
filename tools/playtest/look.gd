@@ -45,18 +45,19 @@ func run() -> void:
 		await frames(30)
 		root.get_texture().get_image().save_png("%s/%s.png" % [out, view[0]])
 	# Into the tackle shop.
-	game.walker.position = game.Harbor.TACKLE
+	game.walker.position = game.Harbor.TACKLE + Vector3(1.6, 0, .9)
+	game.walker.rotation.y = -2.6
 	game.frame = game.walker.position
-	game.view_yaw = 0.0
-	game.view_pitch = 0.0
-	game.camera_distance = 1.0
+	game.view_yaw = .7
+	game.view_pitch = .15
+	game.camera_distance = .8
 	game.money = 500
 	await frames(20)
-	Engine.time_scale = 0.12
+	Engine.time_scale = 0.08
 	game.interact()
 	var t0 := Time.get_ticks_msec()
-	for k in 4:
-		await frames(3)
+	for k in 8:
+		await frames(4)
 		shot("door_%d" % k)
 		print("door frame ", k, " at ", Time.get_ticks_msec() - t0, " ms, door ", game.tackle_door.rotation.y)
 	Engine.time_scale = 1.0

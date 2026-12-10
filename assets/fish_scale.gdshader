@@ -19,12 +19,12 @@ void fragment(){
 	if(!FRONT_FACING) n=-n;
 	float sun=dot(n,normalize(vec3(-.65,.95,.64)));
 	vec3 shade=mix(vec3(.74,.77,.83),vec3(1.05,1.02,.95),smoothstep(-.33,.89,sun));
-	vec3 pearl=mix(vec3(1.,.97,.9),vec3(.88,.97,1.05),seed);
-	vec3 face=mix(pigment*.84,pigment*1.08+vec3(.07),smoothstep(.1,.85,edge))*pearl;
-	face=mix(face,pigment*.5,smoothstep(.86,.97,edge));
+	vec3 pearl=mix(vec3(1.,.99,.96),vec3(.96,.99,1.02),seed);
+	vec3 face=mix(pigment*.94,pigment*1.03+vec3(.025),smoothstep(.1,.85,edge))*pearl;
+	face=mix(face,pigment*.8,smoothstep(.88,.98,edge));
 	// A glint that runs over the scales as the light catches them.
 	float glint=pow(max(0.,sin(seed*40.+TIME*1.3)),18.)*smoothstep(.3,.8,edge);
-	vec3 lit=(face+vec3(.18)*glint)*shade;
+	vec3 lit=(face+vec3(.07)*glint)*shade;
 	lit=mix(lit,vec3(1.,.82,.3),glow*(.8+.2*sin(TIME*7.)));
 	ALBEDO=lit;
 }
