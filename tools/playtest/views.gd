@@ -428,7 +428,7 @@ func town() -> void:
 	check(game.hud.e_cue, "beside the town jetty the [E] cue should show")
 	await shot("town_cue")
 	await key(KEY_E)
-	check(game.walking and game.island == 3 and game.cooler_place == game.Stow.CARRIED and game.walker.position.distance_to(game.boat.position) < 3.6 and game.boat.position.x == 48.0, "E beside the jetty head should put you ashore there, boat left where it lies")
+	check(game.walking and game.island == 3 and game.cooler_place == game.Stow.CARRIED and game.walker.position.distance_to(game.boat.position) < 3.6 and game.boat.position.x == 48.0, "E beside the jetty head should put you ashore there, boat left where it lies (walking %s island %d cooler %d gap %.2f boat x %.2f)" % [game.walking, game.island, game.cooler_place, game.walker.position.distance_to(game.boat.position), game.boat.position.x])
 	await key(KEY_E)
 	check(not game.walking, "E beside your boat on the jetty should board it")
 	game.boat.position = Vector3(65.4, 0, -60)
@@ -476,23 +476,87 @@ func town() -> void:
 	game.frame = game.walker.position
 	await frames(30)
 	await shot("town_jetty")
-	# Tackle shop: bait goes on the hook once bought, comes off again, and a bigger cooler.
+	# Curbs and slopes: holding W from the jetty steps up over the kerb onto the street without a snag.
+	game.walker.position = Vector3(59, 1.7, -60)
+	game.view_yaw = 0.0
+	game.frame = game.walker.position
+	var up := InputEventKey.new()
+	up.keycode = KEY_W
+	up.physical_keycode = KEY_W
+	up.pressed = true
+	Input.parse_input_event(up)
+	for k in 120:
+		await frames(1)
+		if game.walker.position.z < -66.0: break
+	var kerb_top: float = game.Harbor.ground(Vector3(59, 0, -64.2), 3)
+	var let_go: InputEventKey = up.duplicate()
+	let_go.pressed = false
+	Input.parse_input_event(let_go)
+	await frames(3)
+	check(game.walker.position.z < -65.5, "holding W from the jetty should carry you over the kerb onto the street (stopped at z %.2f)" % game.walker.position.z)
+	check(kerb_top > 1.75, "the kerb should be a step up the walker stands on, not something to walk through (top at %.2f)" % kerb_top)
+	var top: float = game.Harbor.ground(Vector3(52.2, 0, -63.7), 3)
+	var low: float = game.Harbor.ground(Vector3(52.2, 0, -62.2), 3)
+	check(top > 0 and low > 0 and top - low > .5, "the granite steps should make a walkable slope down (%.2f to %.2f)" % [top, low])
+	game.walker.position = Vector3(52.2, top, -63.7)
+	check(game.stride(Vector3(0, 0, .3)) and game.walker.position.y < top, "walking down the steps should follow the slope")
+	# The camera never ends up inside a building: backed against the boatyard, it pulls in front of the wall.
+	game.walker.position = Vector3(46, 1.7, -69.5)
+	game.view_yaw = PI
+	game.view_pitch = 0.0
+	game.camera_distance = 1.32
+	game.frame = game.walker.position
+	await frames(30)
+	var head: Vector3 = game.walker.position + Vector3(0, 1.15, 0)
+	var ray := PhysicsRayQueryParameters3D.create(head, game.camera.global_position, 2)
+	var hit: Dictionary = game.get_world_3d().direct_space_state.intersect_ray(ray)
+	check(hit.is_empty(), "nothing solid should stand between the walker and the camera (hit at %s)" % str(hit.get("position", "")))
+	await shot("camera_wall")
+	game.camera_distance = 1.0
+	# Tackle shop: E opens the door and walks you in; click the baits and coolers on show, buy from their cards.
 	game.money = 2000
+	game.view_yaw = 0.0
 	game.walker.position = game.Harbor.TACKLE
+	game.frame = game.walker.position
+	await frames(5)
 	await key(KEY_E)
-	check(game.shop == "tackle", "E at the tackle shop should open it")
-	await frames(10)
-	await shot("tackle_shop")
-	await key(KEY_1)
+	await frames(2)
+	check(game.through_door and game.tackle_door.rotation.y > .05, "E at the tackle shop should swing its door open and walk you in")
+	await wait(1.6)
+	check(game.in_tackle and not game.through_door, "after the walk in you should stand inside the tackle shop")
+	await shot("tackle_inside")
+	var room_at: Vector3 = game.TackleRoom.ORIGIN
+	await click(MOUSE_BUTTON_LEFT, screen(room_at + game.TackleRoom.SPOTS[0] + Vector3(0, .12, 0)))
+	check(game.card_item == 0 and game.hud.card.title == "Ragworm", "clicking the ragworm should show its card")
+	await frames(3)
+	await shot("tackle_card")
+	await click(MOUSE_BUTTON_LEFT, game.hud.card_button.get_center())
 	check(game.baits_owned[0] and game.bait == 0 and game.money == 2000 - 40, "buying ragworm should put it on the hook for 40 coins")
-	await key(KEY_1)
-	check(game.bait == -1 and game.baits_owned[0], "picking the bait on the hook again should take it off")
-	await key(KEY_3)
+	await frames(2)
+	await click(MOUSE_BUTTON_LEFT, game.hud.card_button.get_center())
+	check(game.bait == -1 and game.baits_owned[0], "the card's button should take the bait on the hook off again")
+	await click(MOUSE_BUTTON_LEFT, screen(room_at + game.TackleRoom.SPOTS[2] + Vector3(0, .12, 0)))
+	await frames(2)
+	await click(MOUSE_BUTTON_LEFT, game.hud.card_button.get_center())
 	check(game.baits_owned[2] and game.bait == 2, "the glow spinner should go on the hook")
-	await key(KEY_4)
+	await click(MOUSE_BUTTON_LEFT, screen(room_at + game.TackleRoom.SPOTS[3] + Vector3(0, .25, 0)))
+	await frames(2)
+	await click(MOUSE_BUTTON_LEFT, game.hud.card_button.get_center())
 	check(game.cooler_kind == 1 and game.coolers_owned[1], "buying the tin-lined cooler should put the catch in it")
 	await key(KEY_E)
-	check(game.shop == "", "E should leave the shop")
+	check(game.card_item == -1, "E should close the card")
+	game.walker.position = room_at + game.TackleRoom.DOOR + Vector3(0, 0, -.2)
+	await frames(2)
+	check(game.hud.e_cue, "at the shop door the [E] cue should show")
+	await key(KEY_E)
+	await wait(1.6)
+	check(not game.in_tackle and not game.inside and game.walker.position.distance_to(game.Harbor.TACKLE) < 1.0 and not game.through_door, "E at the door should walk you back out onto the street")
+	await shot("tackle_left")
+	# The fish buyer at the fish house buys the catch.
+	game.walker.position = game.BUYER + Vector3(0, 0, 1.6)
+	await key(KEY_E)
+	check(game.shop == "buyer", "E by the fish buyer should open his stall")
+	await key(KEY_E)
 	game.active_slot = game.slots.find(game.ROD)
 	game.refresh_slots()
 	await key(KEY_B)
