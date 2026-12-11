@@ -61,17 +61,18 @@ def room():
             else:
                 box(m, (x, y + .07, BACK + .2), (.2, .14, .24), rng.choice(['c9a46b', 'b48a5e', '6f8a7a']))
             x += rng.uniform(.2, .3)
-    # A rack of rods leaning on the back wall, right of the shelves.
-    for k in range(7):
-        x = 1.2 + k * .17
-        m.limb((x, .05, BACK + .25), (x + .05, 2.5, BACK + .08), .02, .008, rng.choice(['7a5c40', '3f4a52', 'b48a5e']), 5)
-        m.egg((x + .005, .55, BACK + .23), (.05, .05, .05), 'b9b2a3', 6)
-    box(m, (1.72, .95, BACK + .18), (1.4, .06, .08), '5a4535')
+    # Right of the shelves, above the counter: three pairs of pegs where the rods for sale lie across the wall
+    # (separate models, so the game can lift the one you point at), each with a small brass plate.
+    for y in (1.45, 1.75, 2.05):
+        for x in (1.25, 2.75):
+            m.limb((x, y - .03, BACK), (x, y - .02, BACK + .2), .018, .015, '5a4535', 5)
+            m.limb((x, y - .02, BACK + .18), (x, y + .04, BACK + .2), .014, .012, '5a4535', 5)
+        box(m, (2.0, y - .08, BACK + .015), (.24, .04, .02), 'c9a24f')
     # A stuffed fish in a glass-fronted case over the rack, and a framed chart of the bay.
-    box(m, (2.55, 2.35, BACK + .08), (1.1, .5, .12), '5a4535')
-    box(m, (2.55, 2.35, BACK + .15), (.98, .38, .02), '9fc3c4')
-    m.egg((2.55, 2.35, BACK + .17), (.36, .1, .02), '6f8a86', 8)
-    m.egg((2.2, 2.35, BACK + .17), (.08, .11, .02), '6f8a86', 6)
+    box(m, (2.0, 2.55, BACK + .08), (1.1, .44, .12), '5a4535')
+    box(m, (2.0, 2.55, BACK + .15), (.98, .32, .02), '9fc3c4')
+    m.egg((2.0, 2.55, BACK + .17), (.36, .09, .02), '6f8a86', 8)
+    m.egg((1.65, 2.55, BACK + .17), (.08, .1, .02), '6f8a86', 6)
     box(m, (-W + .04, 1.9, -.6), (.04, .7, 1.0), '7a5c40')
     box(m, (-W + .07, 1.9, -.6), (.02, .6, .9), 'e9dcb8')
     for k in range(5):
@@ -157,9 +158,33 @@ def spinner():
     m.save('bait_spinner')
 
 
+def rod(name, blank, grip, fittings, wraps, reel):
+    """A rod for sale, standing upright on the origin (butt down), about 2.3 long: grip, reel, blank and guides."""
+    m = Model()
+    m.limb((0, .0, 0), (0, .05, 0), .026, .026, fittings, 8)
+    m.limb((0, .05, 0), (0, .42, 0), .03, .026, grip, 8)
+    m.limb((0, .42, 0), (0, .47, 0), .022, .022, fittings, 8)
+    m.limb((0, .47, 0), (0, 2.3, 0), .016, .005, blank, 6)
+    # The reel under the grip, its handle out to the side.
+    m.limb((0, .27, 0), (0, .27, .045), .01, .01, fittings, 4)
+    m.stack(0, .21, .085, [(0, .0, .0), (0, .065, .065), (.12, .065, .065), (.12, .0, .0)], [reel, reel, reel], 12, .02)
+    m.egg((0, .27, .09), (.035, .035, .035), fittings, 8)
+    m.limb((0, .27, .1), (.07, .3, .1), .008, .008, '30373a', 4)
+    for k, y in enumerate((.75, 1.1, 1.42, 1.7, 1.95, 2.15, 2.28)):
+        r = .02 - k * .002
+        m.limb((0, y, 0), (0, y, r + .012), .004, .004, 'c9c9c0', 4)
+        m.egg((0, y, r + .016), (.008, .008, .004), 'c9c9c0', 6)
+        if wraps:
+            m.limb((0, y - .015, 0), (0, y + .015, 0), .0175 - k * .0015, .0175 - k * .0015, wraps, 6)
+    m.save(name)
+
+
 if __name__ == '__main__':
     room()
     ragworm()
     squid()
     spinner()
-    print('tackle shop: room and three bait displays')
+    rod('rod_greenheart', '3d5a3c', 'c9a06b', 'b9b2a3', None, '3f4a52')
+    rod('rod_splitcane', 'c99a52', 'd8b27a', '8a6a4c', '7a2a2a', '6b5440')
+    rod('rod_brass', '1f3340', 'c9a06b', 'd9b25a', 'd9b25a', 'c99a3a')
+    print('tackle shop: room, three bait displays and three rods')

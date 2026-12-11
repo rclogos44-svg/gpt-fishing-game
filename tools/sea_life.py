@@ -348,6 +348,107 @@ def sunfish():
     m.save('sunfish')
 
 
+def tuna():
+    """A giant bluefin: a deep torpedo, steel-blue back over silver, short pectorals, a yellow anal fin, rows of
+    yellow black-edged finlets to a crescent tail, and keels on the slim tail stalk (references: NOAA, FLMNH)."""
+    m = Model()
+    rows = [(-1.55, 0, .05, .045), (-1.38, 0, .11, .09), (-1.05, .0, .28, .2), (-.55, .01, .45, .32), (-.05, .02, .52, .37),
+            (.45, .01, .47, .34), (.9, -.01, .33, .25), (1.18, -.03, .17, .14), (1.3, -.05, .05, .05)]
+    body = Body(m, rows, '1d2f4d', '8ea2b4', 'eef0ea', 16)
+
+    def shine(x, up, pigment):
+        # A steel-blue band below the back, and faint rows of pale dots on the lower flank.
+        if .25 < up <= .55:
+            return '35557a'
+        if -.45 < up < -.15 and int(x * 9) % 2 == 0:
+            return 'c9d4dc'
+        return pigment
+    body.build(shine, .02)
+    # First dorsal low and blue-grey, folding into its groove; the second taller, red-brown; the anal fin yellow.
+    top = lambda x: body.at(x, 1, 1)[1] - .01
+    bottom = lambda x: body.at(x, -1, 1)[1] + .01
+    fin(m, [(.35, top(.35)), (.22, top(.22) + .2), (.05, top(.05) + .14), (-.18, top(-.18) + .05), (-.25, top(-.25))], (.05, top(.05) - .05), '2c4466')
+    fin(m, [(-.38, top(-.38)), (-.55, top(-.55) + .34), (-.62, top(-.62) + .3), (-.62, top(-.62))], (-.5, top(-.5) - .05), '8a4a32')
+    fin(m, [(-.42, bottom(-.42)), (-.6, bottom(-.6) - .3), (-.67, bottom(-.67) - .26), (-.67, bottom(-.67))], (-.55, bottom(-.55) + .05), 'e3b23c')
+    # Finlets: little yellow flags with dark edges, top and bottom, down to the tail.
+    for k in range(8):
+        x = -.72 - k * .09
+        for up, edge in ((1, top), (-1, bottom)):
+            y = edge(x)
+            m.polygon([(x + .04, y, 0), (x - .05, y + up * .08, 0), (x - .04, y, 0)], 'e8c040', (0, .03, 1), .05)
+            m.limb((x - .05, y + up * .08, 0), (x - .04, y, 0), .004, .004, '1d2f4d', 3)
+    # The crescent tail, tall and stiff.
+    fin(m, [(-1.53, .05), (-1.85, .55), (-2.0, .92), (-2.05, .88), (-1.86, .3), (-1.8, 0), (-1.86, -.3), (-2.05, -.88), (-2.0, -.92), (-1.85, -.55), (-1.53, -.05)], (-1.5, 0), '22344f')
+    for s in (-1, 1):
+        # Keels on the tail stalk: the long black middle one and two small ones behind it.
+        m.polygon([(-1.12, -.005, s * .17), (-1.45, 0, s * .1), (-1.3, .0, s * .1)], '14161a', (0, .2, s), .02)
+        for dy in (.05, -.05):
+            m.polygon([(-1.45, dy, s * .07), (-1.6, dy, s * .03), (-1.52, dy, s * .055)], '14161a', (0, dy, s), .02)
+        # The short pectoral fin, a narrow blade behind the gill cover.
+        b = body.at(.62, .05, s)
+        side_fin(m, b, (b[0] - .42, b[1] - .12, b[2] + s * .12), (b[0] - .1, b[1] - .04, b[2]), '1f324e', s)
+        b = body.at(.55, -.85, s)
+        side_fin(m, b, (b[0] - .2, b[1] - .08, b[2] + s * .05), (b[0] - .08, b[1], b[2]), 'c8ccc8', s)
+        # The gill cover's curved edge.
+        for k in range(4):
+            m.limb(body.at(.82 - .02 * k, .5 - .3 * k, s), body.at(.8 - .02 * (k + 1), .5 - .3 * (k + 1), s), .008, .008, '5a6d80', 4)
+    eyes(m, body, 1.0, .2, .045, 'c9b884', '101820')
+    m.save('tuna')
+
+
+def giant_squid():
+    """A giant squid: a long red mantle with small fins at its tip, a head with huge eyes, eight thick arms and two
+    long feeding tentacles ending in sucker-lined clubs (references: Wikipedia, Te Papa, Smithsonian)."""
+    m = Model()
+    mantle = Body(m, [(-2.15, 0, .015, .015), (-1.95, 0, .12, .12), (-1.55, 0, .23, .23), (-1.0, .0, .29, .29), (-.5, 0, .3, .3), (-.22, 0, .27, .27)],
+                  '8e2f2a', 'b8483c', 'e19a86', 14)
+
+    def freckles(x, up, pigment):
+        return 'a13a33' if int(x * 21 + up * 9) % 5 == 0 else pigment
+    mantle.build(freckles)
+    # The small paired fins at the rear tip, spread flat to the sides.
+    for s in (-1, 1):
+        m.polygon([(-2.15, 0, 0), (-1.85, 0, s * .32), (-1.5, 0, s * .1), (-1.6, 0, s * .02)], '9c3a31', (0, 1, 0), .04)
+        m.polygon([(-2.15, -.01, 0), (-1.6, -.01, s * .02), (-1.5, -.01, s * .1), (-1.85, -.01, s * .32)], '9c3a31', (0, -1, 0), .04)
+    # The collar where the mantle opens over the head.
+    head = Body(m, [(-.24, 0, .23, .25), (0, 0, .25, .28), (.2, 0, .19, .21), (.32, 0, .13, .15)], '9a3530', 'c25a4b', 'e5a28e', 14)
+    head.build()
+    for s in (-1, 1):
+        p = head.at(.02, .1, s)
+        m.egg(p, (.13, .13, .03), 'e9e2cf', 10)
+        m.egg((p[0] + .01, p[1], p[2] + s * .02), (.09, .09, .02), '2a3a44', 10)
+        m.egg((p[0] + .025, p[1] + .03, p[2] + s * .03), (.025, .025, .01), 'f6f2e6', 6)
+    # Eight arms in a ring, thick at the base and tapering, sweeping back in loose curves.
+    for k in range(8):
+        a = 2 * pi * (k + .5) / 8
+        spread_y, spread_z = cos(a), sin(a) * .35
+        p = (.3, .1 * spread_y, .1 * spread_z)
+        heading = .3 * spread_y
+        r = .065
+        for j in range(9):
+            heading += (.05 if k % 2 else -.05) * (1 + j * .15)
+            nxt = (p[0] + .16 * cos(heading), p[1] + .16 * sin(heading), p[2] + .016 * spread_z / .35 * (1 if j < 5 else -.5))
+            m.limb(p, nxt, r, r * .86, 'b04a3e' if j % 2 else 'a2403a', 7)
+            if j % 2 == 0:
+                side = 1 if spread_y < 0 else -1
+                m.egg((nxt[0], nxt[1] + side * r * .55, nxt[2]), (r * .4, r * .25, r * .4), 'f0c6b0', 6)
+            p = nxt
+            r *= .85
+    # The two long feeding tentacles, thin stalks out past the arms to broad clubs lined with suckers.
+    for s in (-1, 1):
+        p = (.3, s * .03, 0)
+        pts = [p] + [(.3 + .3 * t, s * (.03 + .05 * sin(t * 1.3)), .02 * s * t) for t in range(1, 8)]
+        for a, b in zip(pts, pts[1:]):
+            m.limb(a, b, .03, .026, 'b85244', 6)
+        end = pts[-1]
+        club = [(end[0] + .12 * t, end[1] + s * .015 * sin(t * 2), end[2]) for t in range(4)]
+        for t, (a, b) in enumerate(zip(club, club[1:])):
+            m.limb(a, b, .06 - t * .012, .05 - t * .015, 'a2403a', 7)
+            m.egg((b[0], b[1] - s * .045, b[2]), (.03, .018, .03), 'f0c6b0', 6)
+            m.egg(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - s * .05, b[2] + .02), (.022, .014, .022), 'f0c6b0', 6)
+    m.save('giant_squid')
+
+
 if __name__ == '__main__':
     ray()
     conger()
@@ -361,3 +462,5 @@ if __name__ == '__main__':
     shark('blue_shark', 2.1, ('3d6f9e', '5f8fbe', 'eef0ea', '3a6895'))
     shark('hammerhead', 2.3, ('6f7f86', '8e9ca2', 'e9ece6', '66767d'), hammer=True)
     sunfish()
+    tuna()
+    giant_squid()

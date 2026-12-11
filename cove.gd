@@ -59,6 +59,9 @@ var coolers_owned := [true,false,false]
 var cooler_kind := 0
 var boats_owned := [true,false,false]
 var boat_kind := 0
+# Rods: Grandad's to start, then each one bought in turn. The one in use widens the reel bar.
+var rods_owned := [true,false,false,false]
+var rod_kind := 0
 var hull: Node3D
 var moored: Array[Node3D] = []
 # Which shop is open: "" for none, or market, boatyard, tackle or fishhouse.
@@ -95,6 +98,7 @@ var in_tackle := false
 var tackle_door: Node3D
 var through_door := false
 var turn_from := 0.0
+var toast_time := 0.0
 var card_item := -1
 # The fish buyer at the fish house, under the canopy beside the bench.
 const BUYER := Vector3(62.3,1.7,-71.0)
@@ -378,9 +382,11 @@ func _ready() -> void:
 		scaled[i] = logbook.get_value("scaled",SPECIES[i],0)
 		fillets[i] = logbook.get_value("fillets",SPECIES[i],0)
 	var gear:Dictionary=logbook.get_value("harbor","gear",{})
-	for key in ["baits_owned","coolers_owned","boats_owned"]:
+	for key in ["baits_owned","coolers_owned","boats_owned","rods_owned"]:
 		var saved:Array=gear.get(key,[])
-		if saved.size()==3: set(key,saved.duplicate())
+		if saved.size()==get(key).size(): set(key,saved.duplicate())
+	rods_owned[0]=true
+	set_rod(clampi(gear.get("rod",0),0,Catalog.RODS.size()-1))
 	bait=clampi(gear.get("bait",-1),-1,2)
 	if bait>=0 and not baits_owned[bait]: bait=-1
 	set_cooler(clampi(gear.get("cooler",0),0,2))
@@ -403,12 +409,12 @@ func _ready() -> void:
 			var location: Vector3=logbook.get_value("harbor","room_position",Cabin.ENTRY)
 			enter_home(location if Cabin.walkable(location) else Cabin.ENTRY)
 	var saved_slots:Array=logbook.get_value("harbor","slots",[])
-	# Saves from before the new fish numbered the bread, water, rod and cooler 8 to 11.
-	var old_items:bool=logbook.get_value("harbor","item_kinds",8)!=KINDS
+	# Older saves had fewer fish (8, then 20), so the bread, water, rod and cooler came right after them.
+	var old_kinds:int=logbook.get_value("harbor","item_kinds",8)
 	if saved_slots.size()==10:
 		for i in 10:
 			var id:=int(saved_slots[i])
-			if old_items and id>=8: id+=KINDS-8
+			if id>=old_kinds: id+=KINDS-old_kinds
 			if id>=0 and id<=COOLER and not slots.has(id) and item_counts()[id]>0: slots[i]=id
 	active_slot=clampi(logbook.get_value("harbor","equipped",-1),-1,9)
 	refresh_slots()
@@ -427,11 +433,16 @@ func save_game() -> void:
 		logbook.set_value("pocket",SPECIES[i],pocket[i])
 		logbook.set_value("scaled",SPECIES[i],scaled[i])
 		logbook.set_value("fillets",SPECIES[i],fillets[i])
-	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":(Harbor.TACKLE if in_tackle else Harbor.HOME) if inside else walker.position,"indoors":inside and not in_tackle,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY,"item_kinds":KINDS,"gear":{"baits_owned":baits_owned,"bait":bait,"coolers_owned":coolers_owned,"cooler":cooler_kind,"boats_owned":boats_owned,"boat":boat_kind}}
+	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":(Harbor.TACKLE if in_tackle else Harbor.HOME) if inside else walker.position,"indoors":inside and not in_tackle,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY,"item_kinds":KINDS,"gear":{"baits_owned":baits_owned,"bait":bait,"coolers_owned":coolers_owned,"cooler":cooler_kind,"boats_owned":boats_owned,"boat":boat_kind,"rods_owned":rods_owned,"rod":rod_kind}}
 	for key in state: logbook.set_value("harbor",key,state[key])
 	logbook.save("user://journal.cfg")
 
 func update_world(dt: float) -> void:
+	if toast_time>0:
+		toast_time-=dt
+		if toast_time<=0:
+			hud.toast=""
+			hud.queue_redraw()
 	day_minutes=fmod(day_minutes+dt*2.4,1440.0)
 	hunger=maxf(0,hunger-dt*(.12 if walking else .086))
 	thirst=maxf(0,thirst-dt*(.15 if walking else .115))
@@ -854,6 +865,11 @@ func shop_rows() -> Array:
 				if cooler_kind==k: rows.append([label,"In use"])
 				elif coolers_owned[k]: rows.append([label,"Owned"])
 				else: rows.append([label,"%d coins" % Catalog.COOLER_PRICE[k]])
+			for k in range(1,Catalog.RODS.size()):
+				var label:String=Catalog.RODS[k]+"  ·  bar ×%.2f" % Catalog.ROD_WIDTH[k]
+				if rod_kind==k: rows.append([label,"In use"])
+				elif rods_owned[k]: rows.append([label,"Owned"])
+				else: rows.append([label,"%d coins" % Catalog.ROD_PRICE[k]])
 	return rows
 
 func shop_title() -> String:
@@ -894,7 +910,8 @@ func start_cleaning() -> void:
 	cancel_drag()
 	cleaning.begin()
 
-# Buying, or putting on, bait `row` (0-2), or a cooler (3 the tin-lined, 4 the ice chest).
+# Buying, or putting on, bait `row` (0-2), a cooler (3 the tin-lined, 4 the ice chest), or a rod (5 to 7).
+const ROD_ROW := 5
 func tackle_deal(row: int) -> void:
 	if row>=0 and row<Catalog.BAITS.size():
 		if not baits_owned[row]:
@@ -905,6 +922,18 @@ func tackle_deal(row: int) -> void:
 		else:
 			bait=-1 if bait==row else row
 			market_message=("%s on the hook." % Catalog.BAITS[row]) if bait==row else "No bait: the common fish bite more."
+	elif row>=ROD_ROW:
+		var k:=row-ROD_ROW+1
+		if k>=Catalog.RODS.size() or rod_kind==k: return
+		if not rods_owned[k]:
+			if not rods_owned[k-1]:
+				market_message="Get the %s first." % Catalog.RODS[k-1]
+				return
+			if not pay(Catalog.ROD_PRICE[k]): return
+			rods_owned[k]=true
+			market_message="The %s is yours. Your reel bar is wider." % Catalog.RODS[k]
+		else: market_message="Fishing with the %s." % Catalog.RODS[k]
+		set_rod(k)
 	elif row>=Catalog.BAITS.size() and row<Catalog.BAITS.size()+Catalog.COOLERS.size()-1:
 		var k:=row-Catalog.BAITS.size()+1
 		if cooler_kind==k: return
@@ -959,6 +988,20 @@ func cycle_bait() -> void:
 	note=("%s on the hook" % Catalog.BAITS[k]) if k>=0 else "No bait"
 	timer=1.5
 	ui_tick=0
+
+func toast(message: String, seconds := 4.5) -> void:
+	hud.toast=message
+	toast_time=seconds
+	hud.queue_redraw()
+
+func set_rod(k:int) -> void:
+	rod_kind=k if rods_owned[k] else 0
+	if is_instance_valid(rod):
+		var blank:=paint(Catalog.ROD_COLOR[rod_kind])
+		blank.cull_mode=BaseMaterial3D.CULL_DISABLED
+		blank.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		rod.material_override=blank
+	hud.rod_kind=rod_kind
 
 func set_cooler(k:int) -> void:
 	cooler_kind=k if coolers_owned[k] else 0
@@ -1145,7 +1188,7 @@ func arrive_in_tackle() -> void:
 	camera.position=TackleRoom.ORIGIN+Vector3(2.1,4.55,6.60)
 	camera.look_at(TackleRoom.ORIGIN+Vector3(0,.74,0))
 	gait.set_shader_parameter("daylight",1.0)
-	market_message="Bait that lasts, and coolers that hold more."
+	market_message="Bait that lasts, bigger coolers, and rods for the big ones."
 	var step_in:=create_tween()
 	step_in.tween_property(walker,"position",TackleRoom.ORIGIN+TackleRoom.ENTRY,.3)
 	step_in.tween_callback(func(): through_door=false)
@@ -1206,6 +1249,17 @@ func card_text() -> Dictionary:
 		if not baits_owned[k]: button="Buy  ·  %d coins" % Catalog.BAIT_PRICE[k]
 		elif bait==k: button="Take it off the hook"
 		else: button="Put it on the hook"
+	elif card_item>=ROD_ROW:
+		var k:=card_item-ROD_ROW+1
+		title=Catalog.RODS[k]
+		var holds:String=["","","Strong enough for the giant bluefin tuna.","Holds anything: even the giant squid."][k]
+		lines=["Reel bar  ×%.2f wider" % Catalog.ROD_WIDTH[k],["","Greenheart wood: a little more give.","Split cane: big fish are easier to keep on.","The strongest rod in Brindlemouth."][k],holds if holds!="" else "Too light for the giants far out.","Yours now: %s." % Catalog.RODS[rod_kind]]
+		if rod_kind==k: button=""
+		elif rods_owned[k]: button="Fish with this rod"
+		elif not rods_owned[k-1]: button=""
+		else: button="Buy  ·  %d coins" % Catalog.ROD_PRICE[k]
+		var owned:String="In use" if rod_kind==k else "Buy the %s first" % Catalog.RODS[k-1]
+		return {"title":title,"lines":lines,"button":button,"note":market_message,"owned":owned if button=="" else ""}
 	else:
 		var k:=card_item-Catalog.BAITS.size()+1
 		title=Catalog.COOLERS[k]
@@ -1680,7 +1734,7 @@ func idle_prompt() -> void:
 	elif in_tackle:
 		if through_door: status("Tackle & Bait","")
 		elif TackleRoom.at_door(walker.position-TackleRoom.ORIGIN): status("At the door","E  Leave")
-		else: status("Tackle & Bait","Click a bait or a cooler to look at it")
+		else: status("Tackle & Bait","Click a bait, a cooler or a rod to look at it")
 	elif inside:
 		var p:=walker.position-Cabin.ORIGIN
 		if sleep_time>0: status("Sleeping until morning…","")
@@ -1803,7 +1857,7 @@ func _physics_process(dt: float) -> void:
 			float_body.position.y = -.09+.055*sin(clock*17)
 			if tap or holding:
 				phase=Phase.REEL
-				reel.begin(target,Catalog.RANK[target],Catalog.FIGHT[target])
+				reel.begin(target,Catalog.RANK[target],Catalog.FIGHT[target],Catalog.ROD_WIDTH[rod_kind])
 				tension=.30
 				hud.show_book=false
 				hud.chart=false
@@ -1823,7 +1877,11 @@ func _physics_process(dt: float) -> void:
 			float_body.position=cast_at.lerp(landing,reel.progress)+sway*(1.-reel.progress)
 			prize.position=float_body.position+Vector3(0,-.13,0)
 			prize.rotation.y=lerp_angle(prize.rotation.y,PI+sin(reel.fish_angle)*.66,1.-exp(-dt*4.))
-			if reel.escaped(): finish("The fish slipped the hook")
+			# A giant on a rod too weak for it runs, and the line parts a moment into the fight.
+			if Catalog.GIANT_ROD.get(target,0)>rod_kind and reel.elapsed>1.8:
+				finish("Snap! The %s broke your line" % SPECIES[target].to_lower())
+				toast("Snap! A %s needs the %s" % [SPECIES[target].to_lower(),Catalog.RODS[Catalog.GIANT_ROD[target]]])
+			elif reel.escaped(): finish("The fish slipped the hook")
 			elif reel.progress>=1.0: land_catch()
 		Phase.LANDED:
 			status("Landed a "+SPECIES[target]+"!",Catalog.GRADES[Catalog.RANK[target]])

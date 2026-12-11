@@ -31,6 +31,9 @@ var card:={}
 var card_button:=Rect2()
 var coins_text:=""
 var q_cue:=false
+var rod_kind:=0
+var toast:=""
+const ROD_LOOKS=[preload("res://assets/portraits/rod.png"),preload("res://assets/portraits/rod_greenheart.png"),preload("res://assets/portraits/rod_splitcane.png"),preload("res://assets/portraits/rod_brass.png")]
 const COOLER_LOOKS=[preload("res://assets/portraits/cooler.png"),preload("res://assets/portraits/cooler_tin.png"),preload("res://assets/portraits/cooler_ice.png")]
 var load:=0
 var hunger:=90.0
@@ -119,6 +122,11 @@ func _draw() -> void:
 	ink("%d / %d" % [counts.filter(func(n): return n>0).size(),Catalog.COUNT],journal_rect.position+Vector2(46,29),16,PAPER)
 	ink("J",journal_rect.position+Vector2(5,13),11,GOLD)
 	draw_hotbar()
+	# A short banner for something you should know about, like a giant breaking your line.
+	if toast!="" and not shop:
+		var w:=sans.get_string_size(toast,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x+40
+		panel(Rect2((size.x-w)*.5,18,w,34),navy,9)
+		draw_string(sans,Vector2((size.x-w)*.5,41),toast,HORIZONTAL_ALIGNMENT_CENTER,w,17,PAPER)
 	if reel.active: draw_reel()
 	if show_book and not shop: draw_items()
 	if not card.is_empty():
@@ -139,8 +147,12 @@ func _draw() -> void:
 		draw_circle(center+player_pos*1.85,5,Color("#ad5439"))
 		ink("●  You      •  Landing pier",base+Vector2(17,239),14,INK)
 
+# The shop card sits low on the right, over the counter, so the rods on the back wall and the baits stay clickable.
+func card_rect() -> Rect2:
+	return Rect2(size.x-404,size.y-350,380,258)
+
 func draw_card() -> void:
-	var r:=Rect2(size.x-404,92,380,258)
+	var r:=card_rect()
 	panel(r,Color("#f5e5bf"),12)
 	ink(card.title,r.position+Vector2(22,40),28,INK,title_font)
 	var lines: Array=card.lines
@@ -204,8 +216,14 @@ func draw_reel() -> void:
 	fish_stamp(Vector2.ZERO,.64,INK)
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	var nameplate:=Rect2(center+Vector2(-114,101),Vector2(228,31))
+	# A giant gets a gold nameplate, and a warning while it runs faster than the reel can follow.
+	if reel.giant: panel(nameplate.grow(2),GOLD,10)
 	panel(nameplate,Color("#173b40f2"),9)
-	centered(NAMES[reel.species],center,center.y+123,20,PAPER,title_font)
+	centered(NAMES[reel.species],center,center.y+123,20,GOLD if reel.giant else PAPER,title_font)
+	if reel.giant and reel.surging:
+		var warn:=Rect2(center+Vector2(-62,-136),Vector2(124,28))
+		panel(warn,Color("#b8463cf0"),8)
+		centered("It's running!",warn.get_center(),warn.get_center().y+6,16,PAPER,sans)
 
 func slot_rect(i:int) -> Rect2:
 	var width:=minf(55,(size.x-36)/10.)
@@ -233,7 +251,7 @@ func draw_hotbar() -> void:
 		ink(str((i+1)%10),r.position+Vector2(5,13),11,GOLD)
 		var id:int=slots[i]
 		if id<0: continue
-		draw_texture_rect(COOLER_LOOKS[cooler_kind] if id==Catalog.COOLER else portraits[id],Rect2(r.position+Vector2(3,10),Vector2(r.size.x-6,28)),false)
+		draw_texture_rect(COOLER_LOOKS[cooler_kind] if id==Catalog.COOLER else ROD_LOOKS[rod_kind] if id==Catalog.ROD else portraits[id],Rect2(r.position+Vector2(3,10),Vector2(r.size.x-6,28)),false)
 		# The rod and the cooler are single tools, so they show no count.
 		if id<Catalog.ROD: ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
 		# The cooler shows how full it is.
@@ -259,9 +277,9 @@ func draw_items() -> void:
 	ink("Esc  Close",origin+Vector2(459,36),14,INK)
 	var line:=Color("#cdbfa1")
 	draw_line(origin+Vector2(22,52),origin+Vector2(666,52),line,1)
-	# Two columns of ten; a fish not yet caught shows only its shape.
+	# Two columns of eleven; a fish not yet caught shows only its shape.
 	for i in Catalog.COUNT:
-		var r:=Rect2(origin+Vector2(18+(i/10)*174,64+(i%10)*35),Vector2(171,33))
+		var r:=Rect2(origin+Vector2(18+(i/11)*174,62+(i%11)*31.5),Vector2(171,30))
 		rows[i]=r
 		if selected==i: panel(r,Color("#d7dec4"),5)
 		var known:bool=counts[i]>0
@@ -286,7 +304,7 @@ func _input(event: InputEvent) -> void:
 			get_parent().get_parent().card_pressed()
 			get_viewport().set_input_as_handled()
 			return
-		if Rect2(size.x-404,92,380,258).has_point(event.position):
+		if card_rect().has_point(event.position):
 			get_viewport().set_input_as_handled()
 			return
 	if shop:

@@ -37,7 +37,7 @@ def portrait(name, parts):
         draw.polygon([(240+(x-cx)*scale,120+(y-cy)*scale) for x,y in points[i:i+3]],rgb+(255,))
     im.resize((160,80),Image.Resampling.LANCZOS).save(dest/(name+'.png'))
 
-def rod():
+def rod(name='rod', blank=(105,67,44), grip=(203,160,107), shine=(222,184,131), wraps=None, reel=(70,78,84), fittings=(200,200,190)):
     # The rod has no model in the game (it is drawn as a bending strip), so its portrait is drawn:
     # a tapered blank in the rod's brown, a cork grip, a reel under the grip and the line to the tip.
     im=Image.new('RGBA',(480,240)); draw=ImageDraw.Draw(im)
@@ -50,19 +50,25 @@ def rod():
         draw.polygon([at(t0,-w0),at(t1,-w1),at(t1,w1),at(t0,w0)],rgb)
     draw.line([at(.27,13),at(.62,26),tip],fill=(244,227,183,255),width=2)
     segment(0,.04,9,9,(70,46,32,255))
-    segment(.04,.25,8,7,(203,160,107,255))
-    segment(.04,.25,2,2,(222,184,131,255))
-    segment(.25,1,5,1.6,(105,67,44,255))
+    segment(.04,.25,8,7,grip+(255,))
+    segment(.04,.25,2,2,shine+(255,))
+    segment(.25,1,5,1.6,blank+(255,))
+    if wraps:
+        for t in (.3,.42,.58,.72,.85,.95):
+            segment(t-.012,t+.012,5.5-4*t,5.5-4*t,wraps+(255,))
     for t in (.42,.58,.72,.85,.95):
-        draw.ellipse([at(t,4.5)[0]-3,at(t,4.5)[1]-3,at(t,4.5)[0]+3,at(t,4.5)[1]+3],outline=(200,200,190,255),width=2)
+        draw.ellipse([at(t,4.5)[0]-3,at(t,4.5)[1]-3,at(t,4.5)[0]+3,at(t,4.5)[1]+3],outline=fittings+(255,),width=2)
     foot=at(.3,9); body=at(.3,25)
     draw.line([at(.3,4),foot],fill=(80,86,90,255),width=6)
-    draw.ellipse([body[0]-17,body[1]-14,body[0]+17,body[1]+14],fill=(70,78,84,255))
+    draw.ellipse([body[0]-17,body[1]-14,body[0]+17,body[1]+14],fill=reel+(255,))
     draw.ellipse([body[0]-11,body[1]-9,body[0]+11,body[1]+9],fill=(148,156,158,255))
     draw.line([(body[0]+4,body[1]+2),(body[0]+19,body[1]+10)],fill=(200,160,90,255),width=4)
-    im.resize((160,80),Image.Resampling.LANCZOS).save(dest/'rod.png')
+    im.resize((160,80),Image.Resampling.LANCZOS).save(dest/(name+'.png'))
 
-for name in ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sunscale','ray','conger','catshark','gurnard','dory','cod','monkfish','sea_snake','octopus','blue_shark','hammerhead','sunfish','bread','water_flask']:
+for name in ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sunscale','ray','conger','catshark','gurnard','dory','cod','monkfish','sea_snake','octopus','blue_shark','hammerhead','sunfish','tuna','giant_squid','bread','water_flask']:
     portrait(name,[(name,(0,0,0))])
 # The coolers are rendered in Godot instead (tools/cooler_portraits.gd): their insides would show through here.
 rod()
+rod('rod_greenheart',blank=(61,90,60))
+rod('rod_splitcane',blank=(201,154,82),grip=(216,178,122),shine=(232,200,150),wraps=(122,42,42),reel=(107,84,64))
+rod('rod_brass',blank=(31,51,64),wraps=(217,178,90),reel=(201,154,58),fittings=(217,178,90))

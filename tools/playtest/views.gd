@@ -543,6 +543,19 @@ func town() -> void:
 	await frames(2)
 	await click(MOUSE_BUTTON_LEFT, game.hud.card_button.get_center())
 	check(game.cooler_kind == 1 and game.coolers_owned[1], "buying the tin-lined cooler should put the catch in it")
+	# Rods lie on pegs on the back wall and are bought in order: the brass rod waits for the split-cane.
+	var rod_at: Vector3 = room_at + game.TackleRoom.SPOTS[7] + game.TackleRoom.ROD_LIE * Vector3(0, 1.1, 0)
+	await click(MOUSE_BUTTON_LEFT, screen(rod_at))
+	await frames(2)
+	check(game.card_item == 7 and game.hud.card.title == "Brass deep-sea rod" and game.hud.card_button == Rect2(), "the brass rod's card should show, with no Buy button before the split-cane rod")
+	var coins: int = game.money
+	game.card_pressed()
+	check(not game.rods_owned[3] and game.money == coins, "the brass rod shouldn't sell before the rods below it")
+	await click(MOUSE_BUTTON_LEFT, screen(room_at + game.TackleRoom.SPOTS[5] + game.TackleRoom.ROD_LIE * Vector3(0, 1.4, 0)))
+	await frames(2)
+	await shot("tackle_rod_card")
+	await click(MOUSE_BUTTON_LEFT, game.hud.card_button.get_center())
+	check(game.rods_owned[1] and game.rod_kind == 1 and game.money == coins - 200, "buying the greenheart rod should make it your rod for 200 coins")
 	await key(KEY_E)
 	check(game.card_item == -1, "E should close the card")
 	game.walker.position = room_at + game.TackleRoom.DOOR + Vector3(0, 0, -.2)
@@ -574,7 +587,39 @@ func town() -> void:
 	sprat = game.reel.half_width
 	game.reel.begin(18, 3, game.Catalog.FIGHT[18])
 	check(game.reel.half_width < sprat * .5, "a hammerhead's bar should be much narrower than a sprat's")
+	var hammer: float = game.reel.half_width
+	game.reel.begin(18, 3, game.Catalog.FIGHT[18], game.Catalog.ROD_WIDTH[3])
+	check(absf(game.reel.half_width - hammer * 1.5) < .001, "the brass rod should widen the bar by half")
+	game.reel.begin(21, 4, game.Catalog.FIGHT[21], game.Catalog.ROD_WIDTH[3])
+	check(game.reel.giant and game.reel.half_width < hammer * .7, "a giant squid's bar should stay a sliver even on the brass rod")
 	game.reel.active = false
+	var giants := [0, 0]
+	for i in 4000:
+		var kind: int = game.Catalog.roll(Vector3(40, 0, 20), i % 2 == 1, -1, 2)
+		if kind >= 20: giants[0 if kind == 20 else 1] += 1
+		if game.Catalog.roll(Vector3(10, 0, 5), true, -1, 2) >= 20: giants.append(-1)
+	check(not giants.has(-1), "no giants should bite close in")
+	check(giants[0] > 10 and giants[1] > 10 and giants[1] < 400, "far out, both giants should bite now and then (tuna %d, squid %d of 4000)" % giants)
+	# A giant on a rod too light for it breaks the line; on the right rod the fight goes on.
+	for strong in [false, true]:
+		if strong:
+			game.rods_owned = [true, true, true, false]
+			game.set_rod(2)
+		game.cast_at = game.actor().to_global(Vector3(0, 0, 4.5))
+		game.float_body.position = game.cast_at
+		game.float_body.show()
+		game.target = 20
+		game.phase = game.Phase.BITE
+		game.timer = 3.0
+		Input.action_press("ui_select")
+		await frames(2)
+		Input.action_release("ui_select")
+		await wait(2.4)
+		if strong: check(game.phase == game.Phase.REEL, "the split-cane rod should hold a giant tuna")
+		else: check(game.phase == game.Phase.SAIL and game.hud.toast.contains("Split-cane"), "a giant tuna on the greenheart rod should snap the line and say which rod it takes")
+		game.finish("")
+	game.rods_owned = [true, true, false, false]
+	game.set_rod(1)
 	check(game.cooler_place == game.Stow.CARRIED, "the cooler should stay with you with the rod out")
 	# Boatyard: the Puffin is bought and becomes your boat; the Marigold ties up at the jetty.
 	game.walker.position = game.Harbor.BOATYARD
@@ -703,7 +748,7 @@ func town() -> void:
 	var saved := ConfigFile.new()
 	saved.load("user://journal.cfg")
 	var gear: Dictionary = saved.get_value("harbor", "gear", {})
-	check(gear.get("boat", 0) == 1 and gear.get("cooler", 0) == 1 and gear.get("baits_owned", [])[2], "the boat, cooler and baits should be saved")
+	check(gear.get("boat", 0) == 1 and gear.get("cooler", 0) == 1 and gear.get("baits_owned", [])[2] and gear.get("rod", 0) == 1 and gear.get("rods_owned", [])[1], "the boat, cooler, baits and rod should be saved")
 	# Back to the Marigold for the checks that follow.
 	game.set_boat(0)
 	game.set_cooler(0)
