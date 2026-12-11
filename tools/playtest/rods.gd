@@ -1,6 +1,6 @@
 extends SceneTree
-# Rods and giants, for a look: the rod rack in the tackle shop and a rod's card, then the reel on a giant tuna with a
-# rod too light for it (the line snaps) and a giant squid on the brass rod.
+# Rods, for a look: the rod rack in the tackle shop and a rod's card.
+# (The giants are looked at in giants.gd.)
 # Run: xvfb-run godot --path . -s res://tools/playtest/rods.gd -- OUT
 var game: Node
 var out := ""

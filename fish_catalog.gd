@@ -42,8 +42,7 @@ const ROD_PRICE = [0,200,900,2500]
 const ROD_WIDTH = [1.0,1.15,1.3,1.5]
 # The blank's colour, as the rod is drawn in your hands.
 const ROD_COLOR = ["69432c","3d5a3c","c99a52","b8892f"]
-# The giants, and the weakest rod that holds each: lesser rods snap on them.
-const GIANT_ROD = {20:2, 21:3}
+# The giants (20, 21) bite any rod: on a light one their bar is a sliver, and each better rod widens it.
 
 static func roll(at: Vector3, night: bool, school: int, bait := -1) -> int:
 	var weights := PackedFloat32Array([26,12,5,25,11,4,2,1, 4,3,5,10,2.5,9,2,1.5,2,.8,.35,.5, 0,0])

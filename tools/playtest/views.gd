@@ -600,7 +600,7 @@ func town() -> void:
 		if game.Catalog.roll(Vector3(10, 0, 5), true, -1, 2) >= 20: giants.append(-1)
 	check(not giants.has(-1), "no giants should bite close in")
 	check(giants[0] > 10 and giants[1] > 10 and giants[1] < 400, "far out, both giants should bite now and then (tuna %d, squid %d of 4000)" % giants)
-	# A giant on a rod too light for it breaks the line; on the right rod the fight goes on.
+	# A giant stays on the line whatever the rod: a light rod only makes the fight harder.
 	for strong in [false, true]:
 		if strong:
 			game.rods_owned = [true, true, true, false]
@@ -615,8 +615,7 @@ func town() -> void:
 		await frames(2)
 		Input.action_release("ui_select")
 		await wait(2.4)
-		if strong: check(game.phase == game.Phase.REEL, "the split-cane rod should hold a giant tuna")
-		else: check(game.phase == game.Phase.SAIL and game.hud.toast.contains("Split-cane"), "a giant tuna on the greenheart rod should snap the line and say which rod it takes")
+		check(game.phase == game.Phase.REEL, "a giant tuna should stay on the line on any rod (strong rod: %s)" % strong)
 		game.finish("")
 	game.rods_owned = [true, true, false, false]
 	game.set_rod(1)

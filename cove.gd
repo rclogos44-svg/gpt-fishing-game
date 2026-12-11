@@ -1252,8 +1252,7 @@ func card_text() -> Dictionary:
 	elif card_item>=ROD_ROW:
 		var k:=card_item-ROD_ROW+1
 		title=Catalog.RODS[k]
-		var holds:String=["","","Strong enough for the giant bluefin tuna.","Holds anything: even the giant squid."][k]
-		lines=["Reel bar  ×%.2f wider" % Catalog.ROD_WIDTH[k],["","Greenheart wood: a little more give.","Split cane: big fish are easier to keep on.","The strongest rod in Brindlemouth."][k],holds if holds!="" else "Too light for the giants far out.","Yours now: %s." % Catalog.RODS[rod_kind]]
+		lines=["Reel bar  ×%.2f wider" % Catalog.ROD_WIDTH[k],["","Greenheart wood: a little more give.","Split cane: big fish are easier to keep on.","The strongest rod in Brindlemouth."][k],"Every rod widens the bar on the giants far out.","Yours now: %s." % Catalog.RODS[rod_kind]]
 		if rod_kind==k: button=""
 		elif rods_owned[k]: button="Fish with this rod"
 		elif not rods_owned[k-1]: button=""
@@ -1877,11 +1876,7 @@ func _physics_process(dt: float) -> void:
 			float_body.position=cast_at.lerp(landing,reel.progress)+sway*(1.-reel.progress)
 			prize.position=float_body.position+Vector3(0,-.13,0)
 			prize.rotation.y=lerp_angle(prize.rotation.y,PI+sin(reel.fish_angle)*.66,1.-exp(-dt*4.))
-			# A giant on a rod too weak for it runs, and the line parts a moment into the fight.
-			if Catalog.GIANT_ROD.get(target,0)>rod_kind and reel.elapsed>1.8:
-				finish("Snap! The %s broke your line" % SPECIES[target].to_lower())
-				toast("Snap! A %s needs the %s" % [SPECIES[target].to_lower(),Catalog.RODS[Catalog.GIANT_ROD[target]]])
-			elif reel.escaped(): finish("The fish slipped the hook")
+			if reel.escaped(): finish("The fish slipped the hook")
 			elif reel.progress>=1.0: land_catch()
 		Phase.LANDED:
 			status("Landed a "+SPECIES[target]+"!",Catalog.GRADES[Catalog.RANK[target]])

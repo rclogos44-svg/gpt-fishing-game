@@ -1,5 +1,5 @@
 extends SceneTree
-# The giants' fight, for a look: a giant tuna on Grandad's rod (the line snaps), then a giant squid on the brass rod
+# The giants' fight, for a look: a giant tuna on Grandad's rod (hard, but it holds), then a giant squid on the brass rod
 # at night, mid-fight and during one of its runs. Run: xvfb-run godot --path . -s res://tools/playtest/giants.gd -- OUT
 var game: Node
 var out := ""
@@ -42,10 +42,8 @@ func run() -> void:
 	await frames(4)
 	shot("tuna_weak_rod")
 	print("tuna reel half width ", rad_to_deg(game.reel.half_width), " giant ", game.reel.giant)
-	var t0 := Time.get_ticks_msec()
-	while game.phase == game.Phase.REEL and Time.get_ticks_msec() - t0 < 20000: await frames(1)
-	await frames(6)
-	shot("tuna_snapped")
+	await frames(12)
+	shot("tuna_after")
 	print("after: phase ", game.phase, " note ", game.note)
 	game.rods_owned = [true, true, true, true]
 	game.set_rod(3)
