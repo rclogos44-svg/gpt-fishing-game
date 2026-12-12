@@ -17,6 +17,10 @@ const BOATYARD := Vector3(46,1.7,-71.6)
 const BENCH := Vector3(59,1.7,-68.9)
 const TACKLE := Vector3(72,1.7,-71.9)
 const TOWN_SURFACE = preload("res://assets/town_walk.json")
+# The outer isles and the camps (tools/isles.py): ground, obstacles and the places that do something.
+const ISLES_SURFACE = preload("res://assets/isles_walk.json")
+# Isles without a pier, for the chart and the sailing prompt: name, centre (model units), radius, what's there.
+const ISLETS := [["Gull Rock",Vector2(-18,15.2),2.4,"Reef fish bite round the rock"],["Chapel Isle",Vector2(29.6,-5.6),3.0,"A spring runs at the landing"]]
 # Where each boat lies along the jetty while it is not the one you sail, bow to the quay.
 const MOORINGS := [Vector3(53.4,0,-49.5),Vector3(53.4,0,-56.5),Vector3(64.6,0,-53)]
 const HOME := Vector3(-27.25,2.945,-17.55)
@@ -27,7 +31,7 @@ const BODY_RADIUS := .29
 static var cells := {}
 
 static func index_surface() -> void:
-	for face in SURFACE.data.faces+TOWN_SURFACE.data.faces:
+	for face in SURFACE.data.faces+TOWN_SURFACE.data.faces+ISLES_SURFACE.data.faces:
 		var tri:=PackedVector3Array()
 		for v in face: tri.append(Vector3(v[0],v[1],v[2]))
 		var lo:=tri[0].min(tri[1]).min(tri[2])
@@ -55,7 +59,7 @@ static func terrain(q: Vector2) -> float:
 
 static func blocked(q: Vector2, feet_height := 0.0) -> bool:
 	var r:=BODY_RADIUS/SCALE.x
-	for ob in SURFACE.data.obstacles+TOWN_SURFACE.data.obstacles:
+	for ob in SURFACE.data.obstacles+TOWN_SURFACE.data.obstacles+ISLES_SURFACE.data.obstacles:
 		if ob[5]*SCALE.y<feet_height+.06: continue
 		var delta:=(q-Vector2(ob[0],ob[1])).abs()
 		if ob[4]:
@@ -125,6 +129,13 @@ static func town_landing(p: Vector3) -> Variant:
 			var y:=ground(Vector3(q.x,0,q.y),TOWN)
 			if y>=0: return Vector3(q.x,y,q.y)
 	return null
+
+# Which pierless isle the boat is close to (within about 16 m), or -1.
+static func islet_near(p: Vector3) -> int:
+	for i in ISLETS.size():
+		var c: Vector2 = ISLETS[i][1]*SCALE.x
+		if Vector2(p.x,p.z).distance_to(c)<16.0: return i
+	return -1
 
 static func nearest_dock(p: Vector3) -> int:
 	var nearest := 0

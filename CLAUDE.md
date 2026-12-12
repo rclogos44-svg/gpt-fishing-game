@@ -14,10 +14,11 @@ checks that nothing stands on the walkways, and plays Brindlemouth (the mainland
 and coolers, boatyard, and scaling and filleting a fish at the fish house bench), and prints only problems plus PASS or FAIL.
 `tools/playtest/quick.gd` renders just the town and the bench, for a fast look.
 Models are built in code: `tools/model_bay.py` (first harbor), `tools/sea_life.py` (newer fish), `tools/town_bay.py`
-(the town, its booths and the tackle shop door), `tools/townsfolk.py` (people in the square), `tools/tackle_shop.py`
+(the Italian-style town, its terraces and church, booths and the tackle shop door), `tools/isles.py` (Gull Rock, Chapel Isle, the Pine Key camp, Lantern Point's bench), `tools/townsfolk.py` (people in the square), `tools/tackle_shop.py`
 (the tackle shop's room and bait displays), `tools/fleet.py` (boats, coolers, knife), `tools/town_clearing.py` (clears hills behind the town);
 then `tools/item_portraits.py` for the hotbar pictures, and `tools/cooler_portraits.gd` (run in Godot under xvfb) for the coolers'.
 `tools/playtest/look.gd` renders town views and walks into the tackle shop, for a quick look.
+`tools/playtest/aerial.gd OUT [hour] [views]` renders free-camera stills (town, quay ends, isles, night bay); `door.gd` close-ups of the shop door; `gait.gd` the walk cycle from the side.
 `tools/playtest/board.gd OUT [ids]` lays catches on the fish house board (whole, then half scraped), for a look.
 It needs Godot 4.7 (set `GODOT`) and xvfb. After changing a model, run `godot --headless --path . --import` first:
 the playtest runs the game directly and would otherwise use the old import.

@@ -82,6 +82,7 @@ func run() -> void:
 	print("views: %d/%d saved to %s" % [saved, VIEWS.size() + 5, out])
 	saved = 0
 	await controls()
+	await isles()
 	print("controls: %d/%d checks passed, %d/%d control views saved" % [passed, checks, saved, CONTROL_VIEWS])
 	quit()
 
@@ -195,7 +196,7 @@ func take_one() -> int:
 	return kind if game.hold[kind] == before - 1 else -1
 
 # Scripted input for looking around and handling the fish.
-const CONTROL_VIEWS := 17
+const CONTROL_VIEWS := 24
 var checks := 0
 var passed := 0
 var mouse := Vector2(576, 360)
@@ -752,6 +753,84 @@ func town() -> void:
 	game.set_boat(0)
 	game.set_cooler(0)
 	game.bait = -1
+
+# The outer isles and the camps: the rock and the islet stop a boat, the spring fills bottles, Grandad's fire grills
+# a fish, the reef holds reef fish, the walk cycle moves with the feet, and the shop door hangs inside its doorway.
+func isles() -> void:
+	var places: Dictionary = game.Harbor.ISLES_SURFACE.data.places
+	check(not game.Harbor.water(Vector3(-45, 0, 38)) and not game.Harbor.water(Vector3(74, 0, -14)), "Gull Rock and Chapel Isle should be land, not water")
+	var spring := Vector3(places.spring[0], 0, places.spring[1])
+	check(game.Harbor.water(spring, 1.15), "the boat's place off the chapel spring should be open water")
+	check(game.Harbor.islet_near(Vector3(-40, 0, 44)) == 0, "sailing by Gull Rock should name it")
+	game.set_ashore(false, game.walker.position)
+	game.boat.position = spring
+	game.bottles = 0
+	game.thirst = 20.0
+	await frames(5)
+	check(game.e_ready(), "E should be ready by the chapel spring")
+	await key(KEY_E)
+	check(game.bottles == 3 and game.thirst >= 99.0, "E at the spring should fill the bottles (%d) and your thirst (%.0f)" % [game.bottles, game.thirst])
+	game.view_yaw = 2.6
+	game.frame = game.boat.position
+	await frames(30)
+	await shot("isle_spring")
+	# Pine Key: dock, walk to the fire, grill the cheapest fish in the cooler.
+	game.boat.position = game.Harbor.berth(2)
+	await frames(3)
+	await key(KEY_E)
+	check(game.walking and game.island == 2, "E at Pine Key's pier should put you ashore")
+	var fire := Vector3(places.fire[0], 0, places.fire[2])
+	var stand := fire + Vector3(.2, 0, 1.25)
+	var y: float = game.Harbor.ground(stand, 2)
+	check(y > 0, "there should be ground to stand on beside the fire ring")
+	game.walker.position = Vector3(stand.x, y, stand.z)
+	for i in game.hold.size(): game.hold[i] = 0
+	game.hold[3] = 1
+	game.hold[0] = 1
+	game.hunger = 30.0
+	await frames(5)
+	check(game.e_ready() and game.near_fire(), "E should be ready at Grandad's fire")
+	await key(KEY_E)
+	check(game.hold[0] == 0 and game.hold[3] == 1 and game.hunger > 85.0, "E at the fire should grill the cheapest fish (sprats %d, mackerel %d, hunger %.0f)" % [game.hold[0], game.hold[3], game.hunger])
+	game.view_yaw = 0.4
+	game.frame = game.walker.position
+	await frames(30)
+	await shot("isle_fire")
+	game.hold[3] = 0
+	# The walk cycle follows the ground covered, and the body never rises off the planted foot.
+	var from: Vector3 = game.walker.position
+	var p0: float = game.walk_phase
+	var down := InputEventKey.new()
+	down.keycode = KEY_W
+	down.physical_keycode = KEY_W
+	down.pressed = true
+	await send(down)
+	await wait(.6)
+	var went: float = from.distance_to(game.walker.position)
+	check(game.walk_amount > .9 and absf(game.walk_phase - p0) > .01 and went > .5, "walking should move the legs (amount %.2f, phase %.2f to %.2f, walked %.1f m)" % [game.walk_amount, p0, game.walk_phase, went])
+	var up := InputEventKey.new()
+	up.keycode = KEY_W
+	up.physical_keycode = KEY_W
+	up.pressed = false
+	await send(up)
+	var lowest := 0.0
+	var highest := -1.0
+	for k in 40:
+		var d: float = game.gait_drop(k / 40.0, 1.0)
+		lowest = minf(lowest, d)
+		highest = maxf(highest, d)
+	check(lowest < -.01 and lowest > -.2 and highest < .05, "the body should dip onto each step, without bouncing up (%.3f to %.3f)" % [lowest, highest])
+	await wait(.6)
+	check(game.walk_amount < .05, "standing still should bring the legs back together (%.2f)" % game.walk_amount)
+	check(game.tackle_door.position.x > game.Harbor.TACKLE.x - .5, "the shop door should hang inside its doorway, clear of the lobby wall")
+	# The reef round Gull Rock holds more reef grouper than open water the same distance out.
+	var reef := 0
+	var open := 0
+	for k in 6000:
+		if game.Catalog.roll(Vector3(-45, 0, 44), false, -1) == 5: reef += 1
+		if game.Catalog.roll(Vector3(-45, 0, -44), false, -1) == 5: open += 1
+	check(reef > open * 1.8, "reef fish should bite more at Gull Rock (%d grouper vs %d)" % [reef, open])
+	game.set_ashore(false, game.walker.position)
 
 func cut_count(c) -> int:
 	return c.cut_done.count(true)

@@ -68,6 +68,22 @@ static func roll(at: Vector3, night: bool, school: int, bait := -1) -> int:
 		weights[11] *= 2
 		weights[13] *= 2
 		weights[9] *= 1.5
+	# The outer isles: the reef round Gull Rock holds reef fish; the weed beds by Chapel Isle hold dory and gurnard;
+	# at night the lighthouse beam over Lantern Point draws the night fish in.
+	var spot := Vector2(at.x,at.z)
+	if spot.distance_to(Vector2(-45,38))<16:
+		weights[5] *= 3
+		weights[1] *= 2
+		weights[4] *= 2
+		weights[16] *= 2.5
+		weights[6] *= 1.5
+	if spot.distance_to(Vector2(74,-14))<16:
+		weights[12] *= 2.5
+		weights[11] *= 1.8
+	if night and spot.distance_to(Vector2(25,-31.75))<18:
+		weights[9] *= 2
+		weights[2] *= 2
+		weights[6] *= 1.5
 	if school>=0: weights[school] *= 3
 	if bait>=0:
 		for i in weights.size(): weights[i] *= pow(BAIT_LUCK[bait],mini(RANK[i],3))

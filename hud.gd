@@ -144,6 +144,10 @@ func _draw() -> void:
 			ink(Harbor.NAMES[i],p+Vector2(-36,-16),13,INK)
 			var pier:=Harbor.dock(i)
 			draw_circle(center+Vector2(pier.x,pier.z)*1.85,3.4,INK)
+		for islet in Harbor.ISLETS:
+			var q:Vector2=center+Vector2(islet[1])*Harbor.SCALE.x*1.85
+			draw_circle(q,float(islet[2])*3.15,Color("#91aa7d"))
+			ink(islet[0],q+Vector2(-62 if q.x>base.x+230 else -30,-12),12,INK)
 		draw_circle(center+player_pos*1.85,5,Color("#ad5439"))
 		ink("●  You      •  Landing pier",base+Vector2(17,239),14,INK)
 

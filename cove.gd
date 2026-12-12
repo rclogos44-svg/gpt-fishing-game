@@ -3,6 +3,7 @@ extends Node3D
 const SKIFF = preload("res://assets/marigold_skiff.glb")
 const ANGLER = preload("res://assets/angler.glb")
 const LAND = preload("res://assets/bellwater_headlands.glb")
+const ISLES = preload("res://assets/isles.glb")
 const Catalog = preload("res://fish_catalog.gd")
 const Harbor = preload("res://harbor.gd")
 const HUD = preload("res://hud.gd")
@@ -35,6 +36,13 @@ var mouse_at := Vector2.ZERO
 var camera_distance := 1.0
 const STEP_UP := .65
 var step_lift := 0.0
+# The walk cycle: legs swing from the hip and bend at the knee, the body dips onto each foot (see paint.gdshader).
+# The phase moves with the ground covered, one full cycle (two steps) per GAIT_CYCLE metres, so feet don't skate.
+const GAIT_CYCLE := 1.5
+var strolling := false
+var walk_phase := 0.0
+var walk_amount := 0.0
+var last_feet := Vector2.ZERO
 var camera_pull := 1.0
 var tide := ShaderMaterial.new()
 var hud := HUD.new()
@@ -131,6 +139,9 @@ var gait := ShaderMaterial.new()
 var lamps: Array[MeshInstance3D] = []
 # Townsfolk in the square: [node, radius, speed, angle] for those strolling round the fountain.
 var strollers: Array = []
+# The lighthouse beam turning over the bay at night, and Grandad's fire on Pine Key.
+var beam_pivot := Node3D.new()
+var campfire: MeshInstance3D
 var stroll_paint := ShaderMaterial.new()
 const SQUARE_CENTER := Vector3(66,1.7,-93)
 var market_message := ""
@@ -152,6 +163,8 @@ const CHIME = preload("res://assets/audio/land.wav")
 # Outdoors the camera sees the far headlands, and far enough to keep the sea floor under the water until it settles.
 const OUTDOOR_FAR := 1600.0
 const INDOOR_FAR := 185.0
+# The tackle shop door: from its hinge to the middle of the doorway (the hinge sits in from the side, see town_bay.py).
+const DOOR_MID := .43
 
 func sound(sample: AudioStream, volume: float) -> void:
 	audio.stream = sample
@@ -282,6 +295,8 @@ func _ready() -> void:
 	camera.environment = env
 	camera.fov = 46
 	camera.far = OUTDOOR_FAR
+	# A slightly farther near plane keeps depth precise across the 1.6 km view (web GPUs often have 16-bit depth).
+	camera.near = .1
 	add_child(boat)
 	hull=painted(SKIFF)
 	boat.add_child(hull)
@@ -322,6 +337,7 @@ func _ready() -> void:
 		lamps.append(lamp)
 	var beacon:=bead(self,Vector3(25,(2.84+4.91)*1.9,-12.7*2.5),Vector3(1.33,.51,1.33),"ffd68d")
 	lamps.append(beacon)
+	build_isles()
 	var glass:=paint("ffd68d")
 	glass.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	boat.position = Harbor.berth(0)+Vector3(1.0,0,.6)
@@ -459,6 +475,7 @@ func update_world(dt: float) -> void:
 		mat.set_shader_parameter("daylight",daylight)
 		mat.set_shader_parameter("dusk",dusk)
 	for lamp in lamps: lamp.visible=daylight<.48
+	beam_pivot.visible=daylight<.4
 	sunlight.light_energy=.15+.85*daylight
 	outdoor_environment.ambient_light_energy=.34+.41*daylight
 	hud.player_pos=Vector2(Harbor.TACKLE.x,Harbor.TACKLE.z) if in_tackle else Vector2(Harbor.HOME.x,Harbor.HOME.z) if inside else Vector2(actor().position.x,actor().position.z)
@@ -1020,6 +1037,81 @@ func set_boat(k:int) -> void:
 		boat.position=Harbor.berth(Harbor.TOWN)
 		boat.rotation.y=-PI/2
 
+# The outer isles and the old isles' camps (tools/isles.py), the lighthouse beam and the camp fire.
+func build_isles() -> void:
+	var isles:=painted(ISLES)
+	add_child(isles)
+	isles.scale=Harbor.SCALE
+	camera_solid(isles)
+	var mirrored:=painted(ISLES)
+	add_child(mirrored)
+	mirrored.scale=Harbor.SCALE*Vector3(1,-1,1)
+	var places: Dictionary=Harbor.ISLES_SURFACE.data.places
+	var lamp: Array=places.lantern
+	add_child(beam_pivot)
+	beam_pivot.position=Vector3(lamp[0],lamp[1],lamp[2])
+	var light:=ShaderMaterial.new()
+	light.shader=preload("res://assets/beam.gdshader")
+	for side in [1.0,-1.0]:
+		var cone:=CylinderMesh.new()
+		cone.top_radius=2.2
+		cone.bottom_radius=.3
+		cone.height=32.0
+		cone.radial_segments=12
+		cone.cap_top=false
+		cone.cap_bottom=false
+		var ray:=MeshInstance3D.new()
+		ray.mesh=cone
+		ray.material_override=light
+		ray.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ray.rotation.z=-PI/2*side
+		ray.position.x=16.0*side
+		beam_pivot.add_child(ray)
+	beam_pivot.hide()
+	var fire: Array=places.fire
+	campfire=bead(self,Vector3(fire[0],fire[1]+.16,fire[2]),Vector3(.14,.22,.14),"ff9a3c")
+	campfire.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func animate_isles(dt: float) -> void:
+	beam_pivot.rotation.y=fmod(beam_pivot.rotation.y+dt*.55,TAU)
+	var flicker:=1.0+.18*sin(clock*17.0)+.12*sin(clock*29.0+1.3)
+	campfire.scale=Vector3(.14,.22*flicker,.14)
+
+func near_spring() -> bool:
+	var at: Array=Harbor.ISLES_SURFACE.data.places.spring
+	return not walking and Vector2(boat.position.x-at[0],boat.position.z-at[1]).length()<4.5
+
+func near_fire() -> bool:
+	var at: Array=Harbor.ISLES_SURFACE.data.places.fire
+	return walking and not inside and island==2 and Vector2(walker.position.x-at[0],walker.position.z-at[2]).length()<1.9
+
+func fill_at_spring() -> void:
+	thirst=100.0
+	if bottles>=3: note="You drink from the spring. Your bottles are full"
+	else:
+		bottles=3
+		note="You drink from the spring and fill your bottles"
+	timer=2.5
+	refresh_slots()
+
+# Grill one fish from the cooler over Grandad's fire, the cheapest first, to fill up.
+func grill_fish() -> void:
+	timer=2.5
+	if hunger>=96:
+		note="You're not hungry yet"
+		return
+	var pick:=-1
+	for i in KINDS:
+		if hold[i]>0 and (pick<0 or Catalog.PRICE[i]<Catalog.PRICE[pick]): pick=i
+	if pick<0:
+		note="No fish in your cooler to grill"
+		return
+	hold[pick]-=1
+	deck.fill(hold)
+	refresh_slots()
+	hunger=minf(100,hunger+60)
+	note="Grilled a "+SPECIES[pick]+" over Grandad's fire"
+
 func build_town() -> void:
 	var town:=painted(preload("res://assets/brindlemouth.glb"))
 	add_child(town)
@@ -1065,6 +1157,8 @@ func build_town() -> void:
 		spray.mesh=drop
 	for at in Harbor.TOWN_SURFACE.data.lamps:
 		lamps.append(bead(self,Vector3(at[0],at[1],at[2]),Vector3(.12,.16,.12),"ffd68d"))
+	for at in Harbor.TOWN_SURFACE.data.lights:
+		lamps.append(bead(self,Vector3(at[0],at[1],at[2]),Vector3(.28,.3,.28),"ffd68d"))
 	add_townsfolk()
 	var hinge: Array=Harbor.TOWN_SURFACE.data.tackle_door
 	tackle_door=painted(preload("res://assets/tackle_door.glb"))
@@ -1151,8 +1245,8 @@ func enter_tackle() -> void:
 	through_door=true
 	cancel_drag()
 	var hinge:=tackle_door.position
-	var mouth:=Vector3(hinge.x+.56,1.7,-72.35)
-	var lobby:=Vector3(hinge.x+.56,1.7,-73.75)
+	var mouth:=Vector3(hinge.x+DOOR_MID,1.7,-72.35)
+	var lobby:=Vector3(hinge.x+DOOR_MID,1.7,-73.75)
 	# First round to the front of the door (never through the bay windows either side), then turn to it, walk up
 	# as it swings in, and on through. Every turn goes the short way round.
 	var front:=Vector3(mouth.x,1.7,-71.55)
@@ -1212,14 +1306,14 @@ func step_out_of_tackle() -> void:
 	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
 	camera.far=OUTDOOR_FAR
 	var hinge:=tackle_door.position
-	walker.position=Vector3(hinge.x+.56,1.7,-73.75)
+	walker.position=Vector3(hinge.x+DOOR_MID,1.7,-73.75)
 	walker.rotation.y=0.0
 	frame=Vector3(walker.position.x,1.7,-71.6)
 	camera_pull=1.0
 	update_camera(1.0)
 	var go:=create_tween()
 	go.tween_property(tackle_door,"rotation:y",1.5,.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	go.parallel().tween_property(walker,"position",Vector3(hinge.x+.56,1.7,-71.5),.5).set_delay(.08)
+	go.parallel().tween_property(walker,"position",Vector3(hinge.x+DOOR_MID,1.7,-71.5),.5).set_delay(.08)
 	go.tween_property(tackle_door,"rotation:y",0.0,.3)
 	go.parallel().tween_callback(func(): through_door=false)
 	ui_tick=0
@@ -1296,6 +1390,10 @@ func interact() -> void:
 			note=""
 	elif trading:
 		shop=""
+	elif near_spring():
+		fill_at_spring()
+	elif near_fire():
+		grill_fish()
 	elif not walking:
 		var landing:Variant=Harbor.town_landing(boat.position)
 		if landing is Vector3:
@@ -1341,6 +1439,7 @@ func e_ready() -> bool:
 		var local_feet:=walker.position-Cabin.ORIGIN
 		return local_feet.z>1.04 or Cabin.beside_bed(local_feet)
 	if trading: return false
+	if near_spring() or near_fire(): return true
 	if not walking:
 		if Harbor.town_landing(boat.position) is Vector3: return true
 		var near:=Harbor.nearest_dock(boat.position)
@@ -1666,13 +1765,13 @@ func near_moored(p: Vector3) -> bool:
 
 func walk(dt: float) -> void:
 	if through_door:
-		gait.set_shader_parameter("walking",true)
+		strolling=true
 		return
-	gait.set_shader_parameter("walking",false)
+	strolling=false
 	if trading or sleep_time>0: return
 	var axis := movement()
 	if axis.length()<.05: return
-	gait.set_shader_parameter("walking",true)
+	strolling=true
 	if inside: axis=axis.rotated(-atan2(2.1,6.60))
 	var step := axis*dt*(2.45 if minf(hunger,thirst)<12 else 3.30)
 	var full:=Vector3(step.x,0,step.y)
@@ -1705,8 +1804,39 @@ func stride(delta: Vector3) -> bool:
 
 func ease_steps(dt: float) -> void:
 	step_lift=move_toward(step_lift*exp(-dt*12),0.0,dt*.4)
-	var bob:=.055*absf(sin(clock*10)) if gait.get_shader_parameter("walking") else 0.0
-	walker.get_child(0).position.y=step_lift+bob
+
+func animate_gait(dt: float) -> void:
+	var feet:=Vector2(walker.position.x,walker.position.z)
+	var moved:=feet.distance_to(last_feet)
+	last_feet=feet
+	if moved>1.5 or not walking: moved=0.0
+	var going:=strolling and moved>.0004
+	walk_amount=move_toward(walk_amount,1.0 if going else 0.0,dt*(8.0 if going else 5.0))
+	walk_phase=fmod(walk_phase+moved/GAIT_CYCLE,1.0)
+	gait.set_shader_parameter("walk_phase",walk_phase)
+	gait.set_shader_parameter("walk_amount",walk_amount)
+	walker.get_child(0).position.y=step_lift+gait_drop(walk_phase,walk_amount)
+
+# Hip swing and knee bend (radians) at a point in the cycle, for the leg whose heel strikes at 0. Same as the shader.
+static func gait_angles(p: float) -> Vector2:
+	var hip:=.6*cos(TAU*p)
+	var a:=p-.1-roundf(p-.1)
+	var b:=p-.72-roundf(p-.72)
+	var knee:=.25*exp(-pow(a/.08,2))+1.05*exp(-pow(b/.14,2))
+	return Vector2(hip,knee)
+
+# The lowest point of a boot, in model units, with the legs posed at phase p.
+static func foot_low(p: float, amount: float) -> float:
+	var g:=gait_angles(p)*amount
+	var knee:=Vector2(.77,0)+Vector2(-.38,.02).rotated(-g.x)
+	var ankle:=knee+Vector2(-.29,-.02).rotated(g.y-g.x)
+	var pitch:=g.y-g.x
+	return ankle.x-.09*cos(pitch)-.17*absf(sin(pitch))
+
+# How far the body sinks so the planted foot stays on the ground (the dip after each heel strike).
+static func gait_drop(p: float, amount: float) -> float:
+	if amount<.001: return 0.0
+	return foot_low(0.25,0.0)-minf(foot_low(p,amount),foot_low(fmod(p+.5,1.0),amount))
 
 func cast_spot() -> Variant:
 	if aimed:
@@ -1755,10 +1885,14 @@ func idle_prompt() -> void:
 		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0: status("Tackle & Bait","E  Go in")
 		elif island==Harbor.TOWN and walker.position.distance_to(BUYER)<2.4: status("Fish buyer","E  Sell fish and fillets")
 		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BENCH)<2.6: status("Fish house","E  Clean and sell")
+		elif near_fire(): status("Grandad's fire ring","E  Grill a fish from your cooler")
 		else: status(Harbor.NAMES[island],"Space  Cast")
 	else:
 		var near:=Harbor.nearest_dock(boat.position)
+		var spot:=Harbor.islet_near(boat.position)
 		if boat.position.distance_to(Harbor.berth(near))<4.5: status(Harbor.NAMES[near],"E  Dock   ·   Space  Cast")
+		elif near_spring(): status("The chapel spring","E  Fill your water bottles")
+		elif spot>=0: status(Harbor.ISLETS[spot][0],"Space  Cast   ·   "+Harbor.ISLETS[spot][3])
 		else:
 			var v:=Harbor.berth(0)-boat.position
 			var bearing:=["N","NE","E","SE","S","SW","W","NW"][posmod(roundi(atan2(v.x,-v.z)/(PI/4)),8)] as String
@@ -1772,9 +1906,9 @@ func _physics_process(dt: float) -> void:
 		clock += dt
 		update_world(dt)
 		cleaning.advance(dt)
-		gait.set_shader_parameter("walking",false)
+		strolling=false
 		return
-	if sleep_time>0: gait.set_shader_parameter("walking",false)
+	if sleep_time>0: strolling=false
 	clock += dt
 	update_world(dt)
 	timer -= dt
@@ -1804,6 +1938,8 @@ func _physics_process(dt: float) -> void:
 	deck.advance(dt)
 	animate_routines(dt)
 	animate_townsfolk(dt)
+	animate_gait(dt)
+	animate_isles(dt)
 	if phase!=Phase.SAIL: speed = move_toward(speed,0,dt*2)
 	match phase:
 		Phase.SAIL:
@@ -1821,7 +1957,7 @@ func _physics_process(dt: float) -> void:
 				var point: Variant=cast_spot()
 				if point!=null:
 					phase=Phase.CAST
-					gait.set_shader_parameter("walking",false)
+					strolling=false
 					timer=.86
 					cast_from=actor().to_global(tip)
 					cast_at=point
