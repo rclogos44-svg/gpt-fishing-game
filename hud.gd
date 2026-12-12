@@ -32,6 +32,8 @@ var card_button:=Rect2()
 var coins_text:=""
 var q_cue:=false
 var rod_kind:=0
+# On a touch screen the key cues give way to the touch buttons.
+var touch_mode:=false
 var toast:=""
 const ROD_LOOKS=[preload("res://assets/portraits/rod.png"),preload("res://assets/portraits/rod_greenheart.png"),preload("res://assets/portraits/rod_splitcane.png"),preload("res://assets/portraits/rod_brass.png")]
 const COOLER_LOOKS=[preload("res://assets/portraits/cooler.png"),preload("res://assets/portraits/cooler_tin.png"),preload("res://assets/portraits/cooler_ice.png")]
@@ -171,7 +173,7 @@ func draw_card() -> void:
 		ink(card.owned,r.position+Vector2(22,r.size.y-56),17,INK)
 	var foot:String=card.note if card.note!="" else coins_text
 	ink(foot,r.position+Vector2(22,r.size.y-18),14,INK)
-	draw_string(sans,r.position+Vector2(0,r.size.y-18),"E  Close",HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-22,14,INK)
+	if not touch_mode: draw_string(sans,r.position+Vector2(0,r.size.y-18),"E  Close",HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-22,14,INK)
 
 func draw_shop() -> void:
 	var r:=Rect2((size.x-420)/2,92,420,118+shop_rows.size()*40)
@@ -186,7 +188,7 @@ func draw_shop() -> void:
 		ink(str(i+1),r.position+Vector2(31,y),15,PAPER)
 		ink(shop_rows[i][0],r.position+Vector2(62,y),16,INK)
 		draw_string(sans,r.position+Vector2(0,y),shop_rows[i][1],HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-22,15,INK)
-	ink("E  Leave",r.position+Vector2(22,r.size.y-16),14,INK)
+	if not touch_mode: ink("E  Leave",r.position+Vector2(22,r.size.y-16),14,INK)
 
 func centered(label:String, center:Vector2, baseline:float, px:int, color:Color, font:Font) -> void:
 	var width:=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
@@ -245,7 +247,7 @@ func keycap(center: Vector2, key: String) -> void:
 	draw_string(sans,r.position+Vector2(0,17),key,HORIZONTAL_ALIGNMENT_CENTER,r.size.x,14,PAPER)
 
 func draw_hotbar() -> void:
-	if e_cue and not shop:
+	if e_cue and not shop and not touch_mode:
 		var last:=slot_rect(9)
 		keycap(Vector2(last.end.x+22,last.get_center().y),"E")
 	for i in slots.size():
@@ -260,13 +262,13 @@ func draw_hotbar() -> void:
 		if id<Catalog.ROD: ink(str(quantities[id]),r.end-Vector2(14,5),13,PAPER)
 		# The cooler shows how full it is.
 		if id==Catalog.COOLER: draw_string(sans,r.position+Vector2(0,r.size.y-4),"%d/%d" % [load,room],HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-4,11,GOLD if load>=room else PAPER)
-		if q_cue and id==Catalog.COOLER and not shop: keycap(Vector2(r.get_center().x,r.position.y-18),"Q")
-	if can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [Catalog.BREAD,Catalog.WATER]:
+		if q_cue and id==Catalog.COOLER and not shop and not touch_mode: keycap(Vector2(r.get_center().x,r.position.y-18),"Q")
+	if can_consume and not touch_mode and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [Catalog.BREAD,Catalog.WATER]:
 		var tip:=slot_rect(active_slot).get_center()-Vector2(36,55)
 		panel(Rect2(tip,Vector2(72,24)),INK,6)
 		draw_string(sans,tip+Vector2(0,17),"F  Eat" if slots[active_slot]==Catalog.BREAD else "G  Drink",HORIZONTAL_ALIGNMENT_CENTER,72,14,PAPER)
 	# With the rod in hand and a bait bought, a small tip says what's on the hook and how to change it.
-	if has_bait and can_consume and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot]==Catalog.ROD:
+	if has_bait and can_consume and not touch_mode and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot]==Catalog.ROD:
 		var label:String="B  "+(Catalog.BAITS[bait] if bait>=0 else "No bait")
 		var width:=sans.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+22
 		var tip:=slot_rect(active_slot).get_center()-Vector2(width*.5,55)
@@ -313,7 +315,7 @@ func _input(event: InputEvent) -> void:
 			return
 	if shop:
 		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
-			var p:=get_local_mouse_position()
+			var p:Vector2=event.position
 			for i in shop_rects.size():
 				if shop_rects[i].has_point(p):
 					get_parent().get_parent().trade(i+1)
@@ -332,7 +334,7 @@ func _input(event: InputEvent) -> void:
 				show_book=false
 		queue_redraw()
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
-		var p:=get_local_mouse_position()
+		var p:Vector2=event.position
 		if journal_rect.has_point(p):
 			show_book=not show_book
 			chart=false

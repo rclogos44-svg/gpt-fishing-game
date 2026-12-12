@@ -765,7 +765,7 @@ func draw_overlay() -> void:
 	var w:=font.get_string_size(message,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x+40
 	panel(Rect2(Vector2((size.x-w)*.5,18),Vector2(w,34)),Color("#173b40ef"),9)
 	overlay.draw_string(font,Vector2((size.x-w)*.5,41),message,HORIZONTAL_ALIGNMENT_CENTER,w,17,paper)
-	overlay.draw_string(font,Vector2(size.x-150,size.y-20),"E  Finish",HORIZONTAL_ALIGNMENT_RIGHT,130,14,paper)
+	if not game.hud.touch_mode: overlay.draw_string(font,Vector2(size.x-150,size.y-20),"E  Finish",HORIZONTAL_ALIGNMENT_RIGHT,130,14,paper)
 	pick_rects.clear()
 	pick_ids.clear()
 	if stage==Stage.PICK:

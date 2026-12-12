@@ -83,6 +83,7 @@ func run() -> void:
 	saved = 0
 	await controls()
 	await isles()
+	await touch_controls()
 	print("controls: %d/%d checks passed, %d/%d control views saved" % [passed, checks, saved, CONTROL_VIEWS])
 	quit()
 
@@ -831,6 +832,148 @@ func isles() -> void:
 		if game.Catalog.roll(Vector3(-45, 0, -44), false, -1) == 5: open += 1
 	check(reef > open * 1.8, "reef fish should bite more at Gull Rock (%d grouper vs %d)" % [reef, open])
 	game.set_ashore(false, game.walker.position)
+
+# Touch, as on a phone: the thumbstick walks and sails, a drag on the world looks, a tap casts, a held finger reels,
+# the buttons do what the keys do, and the bench and the tackle shop work by finger.
+func finger(index: int, down: bool, at: Vector2) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = index
+	e.pressed = down
+	e.position = at
+	await send(e)
+
+func slide(index: int, from: Vector2, to: Vector2, steps := 8) -> void:
+	for i in steps:
+		var e := InputEventScreenDrag.new()
+		e.index = index
+		e.position = from.lerp(to, (i + 1.0) / steps)
+		e.relative = (to - from) / steps
+		await send(e)
+
+func tap_button(id: String) -> bool:
+	for b in game.touch.buttons:
+		if b[0] == id:
+			await finger(0, true, (b[2] as Rect2).get_center())
+			await finger(0, false, (b[2] as Rect2).get_center())
+			return true
+	return false
+
+func touch_controls() -> void:
+	var t = game.touch
+	game.finish("")
+	game.set_ashore(false, game.boat.position)
+	game.boat.position = game.Harbor.berth(0) + Vector3(2.0, 0, 3.0)
+	game.view_yaw = 0.0
+	await frames(4)
+	await finger(5, true, Vector2(800, 200))
+	await finger(5, false, Vector2(800, 200))
+	check(t.shown, "the touch controls should appear once the screen is touched")
+	# Thumbstick: hold it up and the boat sails.
+	var from: Vector3 = game.boat.position
+	var base: Vector2 = Vector2(t.stick_zone().position.x + 130, t.stick_zone().end.y - 110)
+	await finger(0, true, base)
+	await slide(0, base, base + Vector2(0, -70))
+	await wait(1.2)
+	check(game.boat.position.distance_to(from) > .6, "the thumbstick should sail the boat (moved %.2f)" % game.boat.position.distance_to(from))
+	# A second finger dragging on the world turns the camera while the stick is held.
+	var yaw: float = game.view_yaw
+	await finger(1, true, Vector2(800, 250))
+	await slide(1, Vector2(800, 250), Vector2(950, 250))
+	await finger(1, false, Vector2(950, 250))
+	await finger(0, false, base + Vector2(0, -70))
+	check(absf(game.view_yaw - yaw) > .3 and game.phase == game.Phase.SAIL, "a drag on the world should turn the camera, not cast")
+	check(not Input.is_action_pressed("ui_up"), "letting go of the stick should stop the boat")
+	# A tap on the water with the rod in hand casts there; a held finger reels.
+	game.active_slot = game.slots.find(game.ROD)
+	game.refresh_slots()
+	await frames(3)
+	var water: Vector2 = screen(game.boat.to_global(Vector3(0, 0, 4.0)))
+	await finger(0, true, water)
+	await finger(0, false, water)
+	await frames(2)
+	await finger(0, true, water)
+	await finger(0, false, water)
+	await frames(4)
+	check(game.phase in [game.Phase.CAST, game.Phase.WAIT, game.Phase.BITE], "a tap on the water should cast (phase %d)" % game.phase)
+	game.target = 0
+	game.phase = game.Phase.BITE
+	game.timer = 3.0
+	await finger(0, true, Vector2(700, 300))
+	await wait(.6)
+	check(game.phase == game.Phase.REEL and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT), "a finger held down on a bite should hook and reel")
+	await finger(0, false, Vector2(700, 300))
+	game.finish("")
+	# The E button names what it does and does it: dock at the home pier.
+	game.boat.position = game.Harbor.berth(0)
+	await frames(4)
+	var e_label := ""
+	for b in t.buttons: if b[0] == "e": e_label = b[1]
+	check(e_label != "", "by the pier an action button should show (got '%s')" % e_label)
+	await tap_button("e")
+	await frames(4)
+	check(game.walking, "the action button should dock and step ashore")
+	await shot("touch_ashore")
+	# Ashore with the cooler: the Set down button puts it down.
+	if game.cooler_place != game.Stow.CARRIED:
+		game.cooler_place = game.Stow.CARRIED
+	game.active_slot = game.slots.find(game.COOLER)
+	game.refresh_slots()
+	await frames(4)
+	check(await tap_button("q") and game.cooler_place == game.Stow.GROUND, "the Set down button should put the cooler down")
+	# The journal opens with a tap, and the Close button shuts it.
+	await finger(0, true, game.hud.journal_rect.get_center())
+	await finger(0, false, game.hud.journal_rect.get_center())
+	check(game.hud.show_book, "tapping the journal should open it")
+	await frames(2)
+	check(await tap_button("esc") and not game.hud.show_book, "the Close button should shut the journal")
+	# The bench by finger: a drag across the fish scrapes scales off, and Finish leaves.
+	game.island = 3
+	game.set_ashore(true, game.Harbor.BENCH)
+	game.cooler_place = game.Stow.CARRIED
+	game.hold[2] = 1
+	game.start_cleaning()
+	await frames(3)
+	var c = game.cleaning
+	c.lay(2, false)
+	game.hold[2] -= 1
+	await frames(8)
+	var left: int = c.scales_left
+	var box := Rect2(screen(c.scale_world[0]), Vector2.ZERO)
+	for w in c.scale_world: box = box.expand(screen(w))
+	var a: Vector2 = box.position + box.size * Vector2(.15, .5)
+	var z: Vector2 = box.position + box.size * Vector2(.85, .5)
+	await finger(0, true, a)
+	await slide(0, a, z, 10)
+	await finger(0, false, z)
+	check(c.scales_left < left - 10, "a finger dragged across the fish should flick scales off (%d of %d left)" % [c.scales_left, left])
+	await shot("touch_bench")
+	check(await tap_button("e") and not c.active, "the Finish button should leave the bench")
+	game.hold[2] = 0
+	game.scaled[2] = 0
+	game.fillets[2] = 0
+	# The tackle shop by finger: tap a rod for its card, buy from the card, close it.
+	game.money = 3000
+	game.walker.position = game.Harbor.TACKLE
+	game.frame = game.walker.position
+	await frames(4)
+	check(await tap_button("e"), "at the tackle shop the action button should go in")
+	await wait(1.6)
+	var rod_spot: Vector2 = screen(game.TackleRoom.ORIGIN + game.TackleRoom.SPOTS[6] + game.TackleRoom.ROD_LIE * Vector3(0, 1.2, 0))
+	await finger(0, true, rod_spot)
+	await finger(0, false, rod_spot)
+	check(game.card_item == 6, "tapping a rod in the shop should show its card (card %d)" % game.card_item)
+	await frames(2)
+	var owned_before: bool = game.rods_owned[2]
+	await finger(0, true, game.hud.card_button.get_center())
+	await finger(0, false, game.hud.card_button.get_center())
+	check(game.rods_owned[2] or owned_before, "tapping Buy on the card should buy the rod")
+	await shot("touch_shop")
+	check(await tap_button("e") and game.card_item == -1, "the Close button should shut the card")
+	game.walker.position = game.TackleRoom.ORIGIN + game.TackleRoom.DOOR + Vector3(0, 0, -.2)
+	await frames(3)
+	check(await tap_button("e"), "at the shop door the action button should lead out")
+	await wait(1.6)
+	check(not game.in_tackle, "you should be back on the street")
 
 func cut_count(c) -> int:
 	return c.cut_done.count(true)

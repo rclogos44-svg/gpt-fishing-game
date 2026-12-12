@@ -93,6 +93,7 @@ var day_minutes := 525.0
 var autosave := 0.0
 var ui_tick := 0.0
 var reel := preload("res://circle_reel.gd").new()
+var touch := preload("res://touch.gd").new()
 var aimed := false
 var aim_point := Vector3.ZERO
 var sunlight := DirectionalLight3D.new()
@@ -389,6 +390,10 @@ func _ready() -> void:
 	canvas.add_child(hud)
 	add_child(cleaning)
 	cleaning.setup(self,canvas)
+	# Touch controls go on top of everything; they stay hidden until the screen is touched.
+	touch.game=self
+	touch.hud=hud
+	canvas.add_child(touch)
 	logbook.load("user://journal.cfg")
 	for record in [counts,hold,pocket,scaled,fillets]: record.resize(KINDS)
 	for i in SPECIES.size():
