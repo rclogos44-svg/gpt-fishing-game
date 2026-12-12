@@ -76,18 +76,15 @@ func layout() -> Array:
 		out.append([key, main, r])
 		y -= 76
 	var playing: bool = not game.cleaning.active and not hud.shop and not hud.show_book and not hud.chart and hud.card.is_empty()
+	if playing and game.walking and not game.inside and game.phase == game.Phase.SAIL:
+		out.append(["space", "Jump", Rect2(right - 130, y - 52, 130, 52)])
+		y -= 62
 	if playing and hud.q_cue:
 		out.append(["q", "Set down", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62
 	if playing and hud.can_consume and hud.active_slot >= 0 and hud.active_slot < hud.slots.size():
 		var item: int = hud.slots[hud.active_slot]
-		if item == game.BREAD:
-			out.append(["f", "Eat", Rect2(right - 130, y - 52, 130, 52)])
-			y -= 62
-		elif item == game.WATER:
-			out.append(["g", "Drink", Rect2(right - 130, y - 52, 130, 52)])
-			y -= 62
-		elif item == game.ROD and hud.has_bait:
+		if item == game.ROD and hud.has_bait:
 			var label: String = "Bait: " + (game.Catalog.BAITS[game.bait] if game.bait >= 0 else "none")
 			var w := maxf(130.0, sans.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 32)
 			out.append(["b", label, Rect2(right - w, y - 52, w, 52)])
@@ -207,7 +204,7 @@ func push_stick() -> void:
 		else: Input.action_release(pair[0])
 
 func send_key(id: String) -> void:
-	var code: Key = {"e": KEY_E, "q": KEY_Q, "b": KEY_B, "f": KEY_F, "g": KEY_G, "m": KEY_M, "esc": KEY_ESCAPE}[id]
+	var code: Key = {"e": KEY_E, "q": KEY_Q, "b": KEY_B, "f": KEY_F, "g": KEY_G, "m": KEY_M, "esc": KEY_ESCAPE, "space": KEY_SPACE}[id]
 	for down in [true, false]:
 		var k := InputEventKey.new()
 		k.keycode = code

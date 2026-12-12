@@ -38,8 +38,25 @@ const STEP_UP := .65
 var step_lift := 0.0
 # The walk cycle: legs swing from the hip and bend at the knee, the body dips onto each foot (see paint.gdshader).
 # The phase moves with the ground covered, one full cycle (two steps) per GAIT_CYCLE metres, so feet don't skate.
-const GAIT_CYCLE := 1.5
+# Walking covers about 1.05 m a cycle; running, with its longer stride and a moment in the air, about 1.9 m.
+const GAIT_CYCLE := 1.05
+const RUN_CYCLE := 1.9
+const WALK_SPEED := 2.2
+const RUN_SPEED := 3.9
 var strolling := false
+# Shift (or the thumbstick pushed to its edge) runs; the gait blends from the walk into the run.
+var running := false
+var run_amount := 0.0
+# Jumping: height above the ground under you, rising speed, the ground's height there, and a short crouch on landing.
+const JUMP_SPEED := 4.3
+const GRAVITY := 15.0
+var jump_h := 0.0
+var jump_v := 0.0
+var airborne := false
+var ground_y := 0.0
+var land_crouch := 0.0
+var air_pose := 0.0
+var arms_free := 0.0
 var walk_phase := 0.0
 var walk_amount := 0.0
 var last_feet := Vector2.ZERO
@@ -85,10 +102,8 @@ var island := 0
 var trading: bool:
 	get: return shop!=""
 var money := 12
-var food := 1
-var bottles := 1
-var hunger := 90.0
-var thirst := 90.0
+var food := 0
+var bottles := 0
 var day_minutes := 525.0
 var autosave := 0.0
 var ui_tick := 0.0
@@ -414,10 +429,9 @@ func _ready() -> void:
 	set_boat(clampi(gear.get("boat",0),0,2))
 	deck.restore(logbook.get_value("harbor","loose_fish",[]))
 	money = logbook.get_value("harbor","coins",12)
-	food = logbook.get_value("harbor","food",1)
-	bottles = logbook.get_value("harbor","water",1)
-	hunger = logbook.get_value("harbor","hunger",90.0)
-	thirst = logbook.get_value("harbor","thirst",90.0)
+	# No more hunger or thirst: bread and water are gone from the satchel.
+	food = 0
+	bottles = 0
 	day_minutes = logbook.get_value("harbor","time",525.0)
 	var saved_boat: Vector3 = logbook.get_value("harbor","boat",boat.position)
 	if Harbor.water(saved_boat,.7): boat.position=saved_boat
@@ -454,7 +468,7 @@ func save_game() -> void:
 		logbook.set_value("pocket",SPECIES[i],pocket[i])
 		logbook.set_value("scaled",SPECIES[i],scaled[i])
 		logbook.set_value("fillets",SPECIES[i],fillets[i])
-	var state := {"coins":money,"food":food,"water":bottles,"hunger":hunger,"thirst":thirst,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":(Harbor.TACKLE if in_tackle else Harbor.HOME) if inside else walker.position,"indoors":inside and not in_tackle,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY,"item_kinds":KINDS,"gear":{"baits_owned":baits_owned,"bait":bait,"coolers_owned":coolers_owned,"cooler":cooler_kind,"boats_owned":boats_owned,"boat":boat_kind,"rods_owned":rods_owned,"rod":rod_kind}}
+	var state := {"coins":money,"time":day_minutes,"boat":boat.position,"slots":slots,"equipped":active_slot,"loose_fish":deck.records,"heading":boat.rotation.y,"ashore":walking,"island":island,"feet":(Harbor.TACKLE if in_tackle else Harbor.HOME) if inside else walker.position,"indoors":inside and not in_tackle,"room_position":(bedside if sleep_time>0 else walker.position)-Cabin.ORIGIN if inside else Cabin.ENTRY,"item_kinds":KINDS,"gear":{"baits_owned":baits_owned,"bait":bait,"coolers_owned":coolers_owned,"cooler":cooler_kind,"boats_owned":boats_owned,"boat":boat_kind,"rods_owned":rods_owned,"rod":rod_kind}}
 	for key in state: logbook.set_value("harbor",key,state[key])
 	logbook.save("user://journal.cfg")
 
@@ -465,8 +479,6 @@ func update_world(dt: float) -> void:
 			hud.toast=""
 			hud.queue_redraw()
 	day_minutes=fmod(day_minutes+dt*2.4,1440.0)
-	hunger=maxf(0,hunger-dt*(.12 if walking else .086))
-	thirst=maxf(0,thirst-dt*(.15 if walking else .115))
 	autosave+=dt
 	if autosave>=10:
 		save_game()
@@ -488,10 +500,6 @@ func update_world(dt: float) -> void:
 	hud.time_text="%02d:%02d" % [int(day_minutes)/60,int(day_minutes)%60]
 	hud.money=money
 	hud.can_consume=phase==Phase.SAIL and sleep_time<=0 and use_time<=0
-	hud.hunger=hunger
-	hud.thirst=thirst
-	hud.food=food
-	hud.water=bottles
 	hud.shop=trading
 	hud.shop_note=market_message
 	hud.cargo_value=cargo_value()
@@ -837,36 +845,16 @@ func deck_changed(message: String) -> void:
 	ui_tick=0
 	save_game()
 
-func supply(eat: bool) -> void:
-	if use_time>0 or sleep_time>0 or phase!=Phase.SAIL: return
-	if eat and food>0 and hunger<99:
-		food-=1
-		hunger=minf(100,hunger+45)
-	elif not eat and bottles>0 and thirst<99:
-		bottles-=1
-		thirst=minf(100,thirst+50)
-	else:
-		note=("Out of bread" if food==0 else "Already full") if eat else ("Out of water" if bottles==0 else "Already hydrated")
-		timer=1.5
-		return
-	eating=eat
-	hud.show_book=false
-	hud.chart=false
-	cancel_drag()
-	use_time=2.35
-	meal_actor=walker if walking else angler
-	eating_prop=painted(preload("res://assets/bread.glb") if eat else preload("res://assets/water_flask.glb"))
-	meal_actor.add_child(eating_prop)
-	eating_prop.position=Vector3(.04,1.04,.46)
-	save_game()
-	ui_tick=0
+# Bread and water are gone (no hunger or thirst any more), so there is nothing to eat or drink.
+func supply(_eat: bool) -> void:
+	pass
 
 # The rows of the open shop: what each number key (or a click on the row) does, and its price or result.
 func shop_rows() -> Array:
 	var rows:=[]
 	match shop:
 		"market":
-			rows=[["Sell cooler fish","+%d coins" % cargo_value()],["Buy bread","4 coins"],["Buy drinking water","3 coins"]]
+			rows=[["Sell cooler fish","+%d coins" % cargo_value()]]
 		"fishhouse":
 			rows=[["Clean a fish","Scale and fillet"],["Sell cooler fish","+%d coins" % cargo_value()]]
 		"buyer":
@@ -976,11 +964,6 @@ func trade(choice: int) -> void:
 		"market":
 			match choice:
 				1: sell_catch()
-				2,3:
-					if pay(4 if choice==2 else 3):
-						if choice==2: food+=1
-						else: bottles+=1
-						market_message="Packed in your satchel."
 		"fishhouse":
 			match choice:
 				1: start_cleaning()
@@ -1082,40 +1065,20 @@ func animate_isles(dt: float) -> void:
 	var flicker:=1.0+.18*sin(clock*17.0)+.12*sin(clock*29.0+1.3)
 	campfire.scale=Vector3(.14,.22*flicker,.14)
 
-func near_spring() -> bool:
-	var at: Array=Harbor.ISLES_SURFACE.data.places.spring
-	return not walking and Vector2(boat.position.x-at[0],boat.position.z-at[1]).length()<4.5
-
 func near_fire() -> bool:
 	var at: Array=Harbor.ISLES_SURFACE.data.places.fire
 	return walking and not inside and island==2 and Vector2(walker.position.x-at[0],walker.position.z-at[2]).length()<1.9
 
-func fill_at_spring() -> void:
-	thirst=100.0
-	if bottles>=3: note="You drink from the spring. Your bottles are full"
-	else:
-		bottles=3
-		note="You drink from the spring and fill your bottles"
-	timer=2.5
-	refresh_slots()
+func is_night() -> bool:
+	return day_minutes<360 or day_minutes>1120
 
-# Grill one fish from the cooler over Grandad's fire, the cheapest first, to fill up.
-func grill_fish() -> void:
+# Sit by Grandad's fire and the hours pass: to nightfall (when the giant squid rise) or back to morning.
+func rest_by_fire() -> void:
+	var night:=is_night()
+	day_minutes=360.0+5.0 if night else 1120.0+10.0
+	note="You sit by the fire until "+("morning" if night else "nightfall")
 	timer=2.5
-	if hunger>=96:
-		note="You're not hungry yet"
-		return
-	var pick:=-1
-	for i in KINDS:
-		if hold[i]>0 and (pick<0 or Catalog.PRICE[i]<Catalog.PRICE[pick]): pick=i
-	if pick<0:
-		note="No fish in your cooler to grill"
-		return
-	hold[pick]-=1
-	deck.fill(hold)
-	refresh_slots()
-	hunger=minf(100,hunger+60)
-	note="Grilled a "+SPECIES[pick]+" over Grandad's fire"
+	ui_tick=0
 
 func build_town() -> void:
 	var town:=painted(preload("res://assets/brindlemouth.glb"))
@@ -1212,6 +1175,9 @@ func animate_townsfolk(dt: float) -> void:
 func set_ashore(value: bool, feet: Vector3) -> void:
 	walking=value
 	walker.position=feet
+	airborne=false
+	jump_h=0.0
+	land_crouch=0.0
 	walker.visible=value
 	angler.visible=not value
 	rod.reparent(actor(),false)
@@ -1381,7 +1347,7 @@ func leave_home() -> void:
 	update_camera(1.0)
 
 func interact() -> void:
-	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or through_door: return
+	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or through_door or airborne: return
 	if in_tackle:
 		if card_item>=0: card_item=-1
 		elif TackleRoom.at_door(walker.position-TackleRoom.ORIGIN): leave_tackle()
@@ -1395,10 +1361,8 @@ func interact() -> void:
 			note=""
 	elif trading:
 		shop=""
-	elif near_spring():
-		fill_at_spring()
 	elif near_fire():
-		grill_fish()
+		rest_by_fire()
 	elif not walking:
 		var landing:Variant=Harbor.town_landing(boat.position)
 		if landing is Vector3:
@@ -1417,7 +1381,7 @@ func interact() -> void:
 	elif can_board():
 		set_ashore(false,walker.position)
 	elif island==0 and walker.position.distance_to(Harbor.MARKET)<3.2:
-		open_shop("market","Fresh bread and spring water.")
+		open_shop("market","Fresh fish wanted, paid in coin.")
 	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BOATYARD)<3.0:
 		open_shop("boatyard","Sound boats, built on this quay.")
 	elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0:
@@ -1438,13 +1402,13 @@ func can_board() -> bool:
 
 # Whether E does something right now, for the small [E] cue by the hotbar.
 func e_ready() -> bool:
-	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or cleaning.active or hud.show_book or through_door: return false
+	if phase!=Phase.SAIL or sleep_time>0 or use_time>0 or cleaning.active or hud.show_book or through_door or airborne: return false
 	if in_tackle: return card_item>=0 or TackleRoom.at_door(walker.position-TackleRoom.ORIGIN)
 	if inside:
 		var local_feet:=walker.position-Cabin.ORIGIN
 		return local_feet.z>1.04 or Cabin.beside_bed(local_feet)
 	if trading: return false
-	if near_spring() or near_fire(): return true
+	if near_fire(): return true
 	if not walking:
 		if Harbor.town_landing(boat.position) is Vector3: return true
 		var near:=Harbor.nearest_dock(boat.position)
@@ -1607,7 +1571,10 @@ func _input(event: InputEvent) -> void:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP: camera_distance = maxf(.76,camera_distance-.08)
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: camera_distance = minf(1.32,camera_distance+.08)
 	if event is InputEventKey and event.keycode==KEY_SPACE and event.pressed and not event.echo:
-		taps = true
+		# Ashore, Space jumps (a click on the water casts); afloat it casts and strikes as before.
+		if walking and phase==Phase.SAIL:
+			if can_jump(): jump()
+		else: taps = true
 
 func animate_routines(dt: float) -> void:
 	var rest:=sleep_time>0
@@ -1749,7 +1716,7 @@ func movement() -> Vector2:
 func navigate(dt: float) -> void:
 	if dragging: return
 	var axis := movement()
-	var cruise := axis.length()*(.82 if minf(hunger,thirst)<12 else 1.0)
+	var cruise := axis.length()
 	speed = move_toward(speed,cruise,dt*(1.7 if axis.length()>0 else 1.2))
 	if axis.length()>.02:
 		boat.rotation.y = lerp_angle(boat.rotation.y,atan2(-axis.y,axis.x),1-exp(-dt*5.8))
@@ -1778,7 +1745,9 @@ func walk(dt: float) -> void:
 	if axis.length()<.05: return
 	strolling=true
 	if inside: axis=axis.rotated(-atan2(2.1,6.60))
-	var step := axis*dt*(2.45 if minf(hunger,thirst)<12 else 3.30)
+	running=(Input.is_key_pressed(KEY_SHIFT) or (touch.shown and axis.length()>.97)) and not inside
+	var pace:=lerpf(WALK_SPEED,RUN_SPEED,run_amount) if not airborne else (RUN_SPEED if running else WALK_SPEED)
+	var step := axis*dt*pace
 	var full:=Vector3(step.x,0,step.y)
 	if inside:
 		for delta in [Vector3(step.x,0,0),Vector3(0,0,step.y)]:
@@ -1803,9 +1772,41 @@ func stride(delta: Vector3) -> bool:
 		if beyond<0 or absf(beyond-walker.position.y)>STEP_UP: return false
 		y=beyond
 	if y-walker.position.y>STEP_UP: return false
+	if airborne:
+		# In the air you keep your height: land on anything you clear, and fall to anything lower.
+		ground_y=y
+		jump_h=walker.position.y-y
+		if jump_h<=0: touch_down()
+		walker.position=Vector3(p.x,ground_y+jump_h,p.z)
+		return true
 	step_lift=clampf(step_lift+walker.position.y-y,-.8,.8)
 	walker.position=Vector3(p.x,y,p.z)
 	return true
+
+func can_jump() -> bool:
+	return walking and not inside and not airborne and phase==Phase.SAIL and not trading and not through_door and not dragging and not cleaning.active and sleep_time<=0 and use_time<=0 and not hud.show_book
+
+func jump() -> void:
+	airborne=true
+	jump_v=JUMP_SPEED
+	jump_h=0.0
+	ground_y=walker.position.y
+	land_crouch=0.0
+
+func touch_down() -> void:
+	airborne=false
+	jump_h=0.0
+	jump_v=0.0
+	walker.position.y=ground_y
+	land_crouch=1.0
+
+# Rising and falling through a jump, whether or not you are moving.
+func fly(dt: float) -> void:
+	if not airborne: return
+	jump_v-=GRAVITY*dt
+	jump_h+=jump_v*dt
+	if jump_h<=0: touch_down()
+	else: walker.position.y=ground_y+jump_h
 
 func ease_steps(dt: float) -> void:
 	step_lift=move_toward(step_lift*exp(-dt*12),0.0,dt*.4)
@@ -1815,33 +1816,57 @@ func animate_gait(dt: float) -> void:
 	var moved:=feet.distance_to(last_feet)
 	last_feet=feet
 	if moved>1.5 or not walking: moved=0.0
-	var going:=strolling and moved>.0004
+	var going:=strolling and moved>.0004 and not airborne
 	walk_amount=move_toward(walk_amount,1.0 if going else 0.0,dt*(8.0 if going else 5.0))
-	walk_phase=fmod(walk_phase+moved/GAIT_CYCLE,1.0)
+	run_amount=move_toward(run_amount,1.0 if running and going else 0.0,dt*4.0)
+	if not airborne: walk_phase=fmod(walk_phase+moved/lerpf(GAIT_CYCLE,RUN_CYCLE,run_amount),1.0)
+	air_pose=move_toward(air_pose,1.0 if airborne and jump_h>.05 else 0.0,dt*9.0)
+	land_crouch=move_toward(land_crouch,0.0,dt*6.0)
+	var crouch:=sin(PI*land_crouch)*.8 if land_crouch>0 else 0.0
+	# The hands come free when they hold nothing: no rod out, no fish, no cooler.
+	var free:=walking and not inside and held==null and cooler_place!=Stow.CARRIED and not rod.visible
+	arms_free=move_toward(arms_free,1.0 if free else 0.0,dt*6.0)
+	gait.set_shader_parameter("arms_free",arms_free)
 	gait.set_shader_parameter("walk_phase",walk_phase)
 	gait.set_shader_parameter("walk_amount",walk_amount)
-	walker.get_child(0).position.y=step_lift+gait_drop(walk_phase,walk_amount)
+	gait.set_shader_parameter("run_amount",run_amount)
+	gait.set_shader_parameter("jump_air",air_pose)
+	gait.set_shader_parameter("crouch",crouch)
+	walker.get_child(0).position.y=step_lift+gait_drop(walk_phase,walk_amount,run_amount)*(1.0-air_pose)+crouch_drop(crouch)+run_bounce(walk_phase,walk_amount*run_amount)*(1.0-air_pose)
 
 # Hip swing and knee bend (radians) at a point in the cycle, for the leg whose heel strikes at 0. Same as the shader.
-static func gait_angles(p: float) -> Vector2:
-	var hip:=.6*cos(TAU*p)
+static func gait_angles(p: float, run := 0.0) -> Vector2:
 	var a:=p-.1-roundf(p-.1)
 	var b:=p-.72-roundf(p-.72)
-	var knee:=.25*exp(-pow(a/.08,2))+1.05*exp(-pow(b/.14,2))
-	return Vector2(hip,knee)
+	var walk:=Vector2(.46*cos(TAU*p),.25*exp(-pow(a/.08,2))+1.05*exp(-pow(b/.14,2)))
+	var c:=p-.12-roundf(p-.12)
+	var d:=p-.62-roundf(p-.62)
+	var jog:=Vector2(.62*cos(TAU*p)+.12,.5*exp(-pow(c/.07,2))+1.75*exp(-pow(d/.17,2)))
+	return walk.lerp(jog,run)
 
-# The lowest point of a boot, in model units, with the legs posed at phase p.
-static func foot_low(p: float, amount: float) -> float:
-	var g:=gait_angles(p)*amount
+# The lowest point of a boot, in model units, with the leg posed at these hip and knee angles.
+static func boot_low(g: Vector2) -> float:
 	var knee:=Vector2(.77,0)+Vector2(-.38,.02).rotated(-g.x)
 	var ankle:=knee+Vector2(-.29,-.02).rotated(g.y-g.x)
 	var pitch:=g.y-g.x
 	return ankle.x-.09*cos(pitch)-.17*absf(sin(pitch))
 
+static func foot_low(p: float, amount: float, run := 0.0) -> float:
+	return boot_low(gait_angles(p,run)*amount)
+
 # How far the body sinks so the planted foot stays on the ground (the dip after each heel strike).
-static func gait_drop(p: float, amount: float) -> float:
+static func gait_drop(p: float, amount: float, run := 0.0) -> float:
 	if amount<.001: return 0.0
-	return foot_low(0.25,0.0)-minf(foot_low(p,amount),foot_low(fmod(p+.5,1.0),amount))
+	return foot_low(0.25,0.0)-minf(foot_low(p,amount,run),foot_low(fmod(p+.5,1.0),amount,run))
+
+# Crouched on landing, the body sinks so the bent legs keep their boots on the ground.
+static func crouch_drop(crouch: float) -> float:
+	if crouch<.001: return 0.0
+	return boot_low(Vector2.ZERO)-boot_low(Vector2(.45,.95)*crouch)
+
+# Running, the body rises off the ground between steps: highest mid-stride, down again at each footfall.
+static func run_bounce(p: float, amount: float) -> float:
+	return amount*.07*maxf(0.0,sin(TAU*2.0*(p-.12)))
 
 func cast_spot() -> Variant:
 	if aimed:
@@ -1890,13 +1915,13 @@ func idle_prompt() -> void:
 		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.TACKLE)<3.0: status("Tackle & Bait","E  Go in")
 		elif island==Harbor.TOWN and walker.position.distance_to(BUYER)<2.4: status("Fish buyer","E  Sell fish and fillets")
 		elif island==Harbor.TOWN and walker.position.distance_to(Harbor.BENCH)<2.6: status("Fish house","E  Clean and sell")
-		elif near_fire(): status("Grandad's fire ring","E  Grill a fish from your cooler")
-		else: status(Harbor.NAMES[island],"Space  Cast")
+		elif near_fire(): status("Grandad's fire ring","E  Sit until "+("morning" if is_night() else "nightfall"))
+		elif equipped()==ROD: status(Harbor.NAMES[island],"Click the water to cast")
+		else: status(Harbor.NAMES[island],"Space  Jump   ·   Shift  Run")
 	else:
 		var near:=Harbor.nearest_dock(boat.position)
 		var spot:=Harbor.islet_near(boat.position)
 		if boat.position.distance_to(Harbor.berth(near))<4.5: status(Harbor.NAMES[near],"E  Dock   ·   Space  Cast")
-		elif near_spring(): status("The chapel spring","E  Fill your water bottles")
 		elif spot>=0: status(Harbor.ISLETS[spot][0],"Space  Cast   ·   "+Harbor.ISLETS[spot][3])
 		else:
 			var v:=Harbor.berth(0)-boat.position
@@ -1917,7 +1942,7 @@ func _physics_process(dt: float) -> void:
 	clock += dt
 	update_world(dt)
 	timer -= dt
-	var tap := taps or Input.is_action_just_pressed("ui_select")
+	var tap := taps or (Input.is_action_just_pressed("ui_select") and not (walking and phase==Phase.SAIL))
 	taps = false
 	var holding := Input.is_action_pressed("ui_select") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	boat.position.y = .045*sin(clock*1.8)
@@ -1950,6 +1975,7 @@ func _physics_process(dt: float) -> void:
 		Phase.SAIL:
 			if walking:
 				walk(dt)
+				fly(dt)
 				ease_steps(dt)
 			else: navigate(dt)
 			idle_prompt()
@@ -1958,7 +1984,7 @@ func _physics_process(dt: float) -> void:
 				aimed=false
 				active_slot=slots.find(ROD)
 				refresh_slots()
-			elif tap and not trading and not inside and use_time<=0 and not dragging and not hud.show_book and not hud.chart:
+			elif tap and not trading and not inside and use_time<=0 and not dragging and not hud.show_book and not hud.chart and not airborne:
 				var point: Variant=cast_spot()
 				if point!=null:
 					phase=Phase.CAST

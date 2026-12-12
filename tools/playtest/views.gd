@@ -306,10 +306,8 @@ func controls() -> void:
 	await frames(2)
 	check(game.phase == game.Phase.SAIL and not game.clear_of_boats(game.boat.to_global(Vector3(1.6, 0, .4))), "a click on your own boat should not cast into it")
 	# A right click with the rod out drinks nothing.
-	game.bottles = 2
-	game.thirst = 40.0
-	await click(MOUSE_BUTTON_RIGHT)
-	check(game.bottles == 2, "a right click with the rod in hand should not drink")
+	# No hunger or thirst any more: nothing to eat or drink in the satchel.
+	check(game.food == 0 and game.bottles == 0 and not game.slots.has(game.BREAD) and not game.slots.has(game.WATER), "bread and water should be gone from the hotbar")
 	# A click on a deck fish puts it straight in the cooler.
 	game.deck.add_fish(0, 30.0, game.boat.position, false)
 	game.deck.add_fish(4, 0.0, game.boat.position, false)
@@ -379,14 +377,6 @@ func controls() -> void:
 	game.refresh_slots()
 	await key(KEY_1 + posmod(game.slots.find(game.ROD) + 1, 10))
 	check(game.equipped() != game.ROD and not game.rod.visible, "a number key should put the rod away")
-	# A short right click eats the bread in hand.
-	game.food = 2
-	game.hunger = 40.0
-	game.refresh_slots()
-	game.active_slot = game.slots.find(game.BREAD)
-	game.refresh_slots()
-	await click(MOUSE_BUTTON_RIGHT)
-	check(game.food == 1, "a right click with bread should eat it")
 	await frames(200)
 	await shore()
 	await town()
@@ -447,7 +437,7 @@ func town() -> void:
 	press.physical_keycode = KEY_W
 	press.pressed = true
 	Input.parse_input_event(press)
-	await wait(5.0)
+	await wait(9.0)
 	var release: InputEventKey = press.duplicate()
 	release.pressed = false
 	Input.parse_input_event(release)
@@ -755,8 +745,8 @@ func town() -> void:
 	game.set_cooler(0)
 	game.bait = -1
 
-# The outer isles and the camps: the rock and the islet stop a boat, the spring fills bottles, Grandad's fire grills
-# a fish, the reef holds reef fish, the walk cycle moves with the feet, and the shop door hangs inside its doorway.
+# The outer isles and the camps: the rock and the islet stop a boat, the spring is scenery, Grandad's fire passes the time
+# the reef holds reef fish, the walk cycle moves with the feet, and the shop door hangs inside its doorway.
 func isles() -> void:
 	var places: Dictionary = game.Harbor.ISLES_SURFACE.data.places
 	check(not game.Harbor.water(Vector3(-45, 0, 38)) and not game.Harbor.water(Vector3(74, 0, -14)), "Gull Rock and Chapel Isle should be land, not water")
@@ -765,17 +755,13 @@ func isles() -> void:
 	check(game.Harbor.islet_near(Vector3(-40, 0, 44)) == 0, "sailing by Gull Rock should name it")
 	game.set_ashore(false, game.walker.position)
 	game.boat.position = spring
-	game.bottles = 0
-	game.thirst = 20.0
 	await frames(5)
-	check(game.e_ready(), "E should be ready by the chapel spring")
-	await key(KEY_E)
-	check(game.bottles == 3 and game.thirst >= 99.0, "E at the spring should fill the bottles (%d) and your thirst (%.0f)" % [game.bottles, game.thirst])
+	check(not game.e_ready(), "the chapel spring should offer nothing now there's no thirst")
 	game.view_yaw = 2.6
 	game.frame = game.boat.position
 	await frames(30)
 	await shot("isle_spring")
-	# Pine Key: dock, walk to the fire, grill the cheapest fish in the cooler.
+	# Pine Key: dock, walk to the fire, sit until nightfall and then until morning.
 	game.boat.position = game.Harbor.berth(2)
 	await frames(3)
 	await key(KEY_E)
@@ -786,13 +772,14 @@ func isles() -> void:
 	check(y > 0, "there should be ground to stand on beside the fire ring")
 	game.walker.position = Vector3(stand.x, y, stand.z)
 	for i in game.hold.size(): game.hold[i] = 0
-	game.hold[3] = 1
-	game.hold[0] = 1
-	game.hunger = 30.0
+	game.day_minutes = 700.0
 	await frames(5)
 	check(game.e_ready() and game.near_fire(), "E should be ready at Grandad's fire")
 	await key(KEY_E)
-	check(game.hold[0] == 0 and game.hold[3] == 1 and game.hunger > 85.0, "E at the fire should grill the cheapest fish (sprats %d, mackerel %d, hunger %.0f)" % [game.hold[0], game.hold[3], game.hunger])
+	check(game.is_night(), "sitting by the fire by day should pass the time to nightfall (%.0f)" % game.day_minutes)
+	await wait(2.6)
+	await key(KEY_E)
+	check(not game.is_night(), "sitting by the fire at night should pass the time to morning (%.0f)" % game.day_minutes)
 	game.view_yaw = 0.4
 	game.frame = game.walker.position
 	await frames(30)
@@ -823,6 +810,42 @@ func isles() -> void:
 	check(lowest < -.01 and lowest > -.2 and highest < .05, "the body should dip onto each step, without bouncing up (%.3f to %.3f)" % [lowest, highest])
 	await wait(.6)
 	check(game.walk_amount < .05, "standing still should bring the legs back together (%.2f)" % game.walk_amount)
+	# Shift runs: faster than walking, and the legs blend into the run.
+	var shift := InputEventKey.new()
+	shift.keycode = KEY_SHIFT
+	shift.physical_keycode = KEY_SHIFT
+	shift.pressed = true
+	from = game.walker.position
+	down.keycode = KEY_S
+	down.physical_keycode = KEY_S
+	await send(shift)
+	await send(down)
+	await wait(.8)
+	var ran: float = from.distance_to(game.walker.position)
+	check(game.run_amount > .9 and ran > went * 1.3, "Shift should run (run %.2f, ran %.1f m against %.1f m walking)" % [game.run_amount, ran, went])
+	shift.pressed = false
+	up.keycode = KEY_S
+	up.physical_keycode = KEY_S
+	await send(shift)
+	await send(up)
+	await wait(.6)
+	# Space ashore jumps (it no longer casts) and comes back down to the ground.
+	var ground_y: float = game.walker.position.y
+	game.active_slot = game.slots.find(game.ROD)
+	game.refresh_slots()
+	var hop := InputEventKey.new()
+	hop.keycode = KEY_SPACE
+	hop.physical_keycode = KEY_SPACE
+	hop.pressed = true
+	Input.parse_input_event(hop)
+	await frames(1)
+	hop.pressed = false
+	Input.parse_input_event(hop)
+	check(game.airborne and game.walker.position.y > ground_y + .2 and game.phase == game.Phase.SAIL, "Space ashore should jump, not cast (height %.2f, phase %d)" % [game.walker.position.y - ground_y, game.phase])
+	await key(KEY_SPACE)
+	await wait(1.0)
+	check(not game.airborne and absf(game.walker.position.y - ground_y) < .02, "a jump should land back on the ground (%.2f)" % (game.walker.position.y - ground_y))
+	check(game.crouch_drop(.8) < 0 and game.run_bounce(.18, 1.0) > .03, "landing should crouch and running should lift between steps")
 	check(game.tackle_door.position.x > game.Harbor.TACKLE.x - .5, "the shop door should hang inside its doorway, clear of the lobby wall")
 	# The reef round Gull Rock holds more reef grouper than open water the same distance out.
 	var reef := 0

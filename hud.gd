@@ -38,8 +38,6 @@ var toast:=""
 const ROD_LOOKS=[preload("res://assets/portraits/rod.png"),preload("res://assets/portraits/rod_greenheart.png"),preload("res://assets/portraits/rod_splitcane.png"),preload("res://assets/portraits/rod_brass.png")]
 const COOLER_LOOKS=[preload("res://assets/portraits/cooler.png"),preload("res://assets/portraits/cooler_tin.png"),preload("res://assets/portraits/cooler_ice.png")]
 var load:=0
-var hunger:=90.0
-var thirst:=90.0
 var money:=12
 var food:=1
 var water:=1
@@ -109,15 +107,6 @@ func _draw() -> void:
 	ink(time_text,Vector2(87,48),23,PAPER,title_font)
 	draw_circle(Vector2(93,63),5,GOLD)
 	ink(str(money),Vector2(105,68),14,PAPER)
-	panel(Rect2(20,87,151,48),navy,9)
-	for i in 2:
-		var y:=92+i*20
-		var item:=Catalog.BREAD+i
-		draw_texture_rect(portraits[item],Rect2(27,y,30,16),false)
-		var fraction:=clampf((hunger if i==0 else thirst)/100.0,0,1)
-		panel(Rect2(64,y+5,94,6),Color("#47605f"),3)
-		if fraction>0:
-			panel(Rect2(64,y+5,94*fraction,6),GOLD if i==0 else Color("#81c6d2"),3)
 	journal_rect = Rect2(size.x-118,20,98,45)
 	panel(journal_rect,navy)
 	fish_stamp(journal_rect.position+Vector2(27,23),.72,GOLD)
@@ -263,10 +252,6 @@ func draw_hotbar() -> void:
 		# The cooler shows how full it is.
 		if id==Catalog.COOLER: draw_string(sans,r.position+Vector2(0,r.size.y-4),"%d/%d" % [load,room],HORIZONTAL_ALIGNMENT_RIGHT,r.size.x-4,11,GOLD if load>=room else PAPER)
 		if q_cue and id==Catalog.COOLER and not shop and not touch_mode: keycap(Vector2(r.get_center().x,r.position.y-18),"Q")
-	if can_consume and not touch_mode and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot] in [Catalog.BREAD,Catalog.WATER]:
-		var tip:=slot_rect(active_slot).get_center()-Vector2(36,55)
-		panel(Rect2(tip,Vector2(72,24)),INK,6)
-		draw_string(sans,tip+Vector2(0,17),"F  Eat" if slots[active_slot]==Catalog.BREAD else "G  Drink",HORIZONTAL_ALIGNMENT_CENTER,72,14,PAPER)
 	# With the rod in hand and a bait bought, a small tip says what's on the hook and how to change it.
 	if has_bait and can_consume and not touch_mode and not show_book and not chart and not shop and active_slot>=0 and slots[active_slot]==Catalog.ROD:
 		var label:String="B  "+(Catalog.BAITS[bait] if bait>=0 else "No bait")

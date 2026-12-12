@@ -12,19 +12,45 @@ varying vec3 surface_pos;
 varying vec3 world_pos;
 #include "res://assets/air.gdshaderinc"
 mat2 turn(float a){return mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));}
-// Hip swing and knee bend in radians at phase p of one leg's cycle (heel strike at 0, toe off about .6).
-vec2 gait(float p){
+uniform float run_amount=0.;
+uniform float arms_free=0.;
+uniform float jump_air=0.;
+uniform float crouch=0.;
+// Hip swing and knee bend in radians at phase p of one leg's cycle (heel strike at 0).
+// Walk: the hip swings about 26 degrees each way, the knee bends a little as the foot takes the weight (about 15%)
+// and about 60 degrees in swing (about 72%); stance is about 60% of the cycle.
+// Run: a bigger swing carried a little forward, a deeper give on landing and about 100 degrees of knee in swing.
+vec2 gait(float p,float run){
 	float a=p-.1-round(p-.1);
 	float b=p-.72-round(p-.72);
-	return vec2(.6*cos(6.28318*p),.25*exp(-pow(a/.08,2.))+1.05*exp(-pow(b/.14,2.)));
+	vec2 walk=vec2(.46*cos(6.28318*p),.25*exp(-pow(a/.08,2.))+1.05*exp(-pow(b/.14,2.)));
+	float c=p-.12-round(p-.12);
+	float d=p-.62-round(p-.62);
+	vec2 jog=vec2(.62*cos(6.28318*p)+.12,.5*exp(-pow(c/.07,2.))+1.75*exp(-pow(d/.17,2.)));
+	return mix(walk,jog,run);
+}
+// Legs in the air: the lead leg tucked higher than the trailing one. Crouching: both knees bent under the body.
+vec2 leg_pose(vec2 g,bool lead){
+	g=mix(g,lead?vec2(.75,1.25):vec2(.3,.85),jump_air);
+	return mix(g,vec2(.45,.95),crouch);
 }
 // The lowest point of that leg's boot (townsfolk only).
 float foot_low(float p,float amount){
-	vec2 g=gait(p)*amount;
+	vec2 g=gait(p,0.)*amount;
 	vec2 knee=vec2(.77,0.)+turn(-g.x)*vec2(-.38,.02);
 	vec2 ankle=knee+turn(g.y-g.x)*vec2(-.29,-.02);
 	float pitch=g.y-g.x;
 	return ankle.x-.09*cos(pitch)-.17*abs(sin(pitch));
+}
+// Turns unit vector a onto unit vector b.
+mat3 rotate_onto(vec3 a,vec3 b){
+	vec3 v=cross(a,b);
+	float c=dot(a,b);
+	mat3 k=mat3(vec3(0.,v.z,-v.y),vec3(-v.z,0.,v.x),vec3(v.y,-v.x,0.));
+	return mat3(1.)+k+k*k*(1./(1.+c));
+}
+vec3 down_swung(float side,float spread,float angle){
+	return normalize(vec3(side*spread,-cos(angle),sin(angle)));
 }
 void vertex(){
 	if(VERTEX.y>1.28 && sip>0.){
@@ -41,11 +67,40 @@ void vertex(){
 	// half a cycle apart; the shoulders turn a little against the hips and the body leans into the walk.
 	// The player's phase follows the ground covered; townsfolk (walking) keep their own steady pace.
 	float amount=walking?.75:walk_amount;
-	if(amount>.001){
-		float base_phase=walking?TIME*.85+MODEL_MATRIX[3].x*.37+MODEL_MATRIX[3].z*.21:walk_phase;
+	float run=walking?0.:run_amount;
+	float base_phase=walking?TIME*.85+MODEL_MATRIX[3].x*.37+MODEL_MATRIX[3].z*.21:walk_phase;
+	// The player's arms: held out front for the rod or the cooler,
+	// or hanging free and swinging against the legs (bent to a right angle when running, raised in a jump).
+	// tools/walker_arms.py tags them in the vertex alpha: .5 upper arm, .25 forearm and hand.
+	if(!walking && arms_free>.001 && COLOR.a<.9){
+		bool upper=COLOR.a>.4;
+		bool lower=!upper;
+		if(upper||lower){
+			float side=VERTEX.x>0.?1.:-1.;
+			vec3 shoulder=vec3(side*.26,1.19,.01);
+			vec3 elbow=vec3(side*.36,.98,.16);
+			vec3 hand=vec3(.05+side*.105,1.08,.40);
+			// The arm swings against the leg on its own side.
+			float p=fract(base_phase+(side>0.?0.:.5));
+			float swing=-mix(.4,.75,run)*amount*cos(6.28318*p);
+			swing=mix(swing,.55,jump_air);
+			swing=mix(swing,.35,crouch);
+			float bend=mix(.22+.25*max(swing,0.),1.45,run);
+			bend=mix(bend,.7,max(jump_air,crouch));
+			vec3 elbow2=shoulder+down_swung(side,.17,swing)*.277;
+			vec3 hand2=elbow2+down_swung(side,-.02,swing+bend)*.33;
+			vec3 moved;
+			if(upper) moved=shoulder+rotate_onto(normalize(elbow-shoulder),normalize(elbow2-shoulder))*(VERTEX-shoulder);
+			else moved=elbow2+rotate_onto(normalize(hand-elbow),normalize(hand2-elbow2))*(VERTEX-elbow);
+			VERTEX=mix(VERTEX,moved,arms_free);
+		}
+	}
+	float pose=max(jump_air,crouch);
+	if(amount>.001 || pose>.001){
 		if(VERTEX.y<.80){
-			float p=fract(base_phase+(VERTEX.x>0.?0.:.5));
-			vec2 g=gait(p)*amount;
+			bool lead=VERTEX.x>0.;
+			float p=fract(base_phase+(lead?0.:.5));
+			vec2 g=leg_pose(gait(p,run)*amount,lead);
 			vec2 yz=VERTEX.yz;
 			vec2 knee=vec2(.39,.02);
 			float shin=1.-smoothstep(.355,.425,VERTEX.y);
@@ -56,10 +111,11 @@ void vertex(){
 			VERTEX.yz=yz;
 		}else{
 			float upper=smoothstep(.77,1.25,VERTEX.y);
-			float twist=-.07*amount*cos(6.28318*base_phase)*upper;
+			float twist=-mix(.07,.12,run)*amount*cos(6.28318*base_phase)*upper;
 			VERTEX.xz=mat2(vec2(cos(twist),-sin(twist)),vec2(sin(twist),cos(twist)))*VERTEX.xz;
 			vec2 hip=vec2(.77,0.);
-			VERTEX.yz=hip+turn(-.06*amount*upper)*(VERTEX.yz-hip);
+			float lean=mix(.06,.2,run)*amount+.12*crouch;
+			VERTEX.yz=hip+turn(lean*upper)*(VERTEX.yz-hip);
 		}
 		if(walking){
 			// Townsfolk sink onto the planted foot here; the player's body is lowered by the game instead.
