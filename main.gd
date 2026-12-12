@@ -1,0 +1,1285 @@
+extends Node3D
+# Bellwater Cove: a calm fishing game on a home island. Walk the wharf, sail round the island, fish with your rig
+# (lure, colour and charm), and fill the fish journal. Caught fish go straight into the cooler you carry; sell them at
+# the fish house, whole or scaled and filleted at the bench. Shops on the wharf: lures, boats, pets and clothing.
+
+const Map = preload("res://island_map.gd")
+const Catalog = preload("res://fish_catalog.gd")
+const World = preload("res://world.gd")
+const HUD = preload("res://hud.gd")
+const ShopRoom = preload("res://shop_room.gd")
+const Cabin = preload("res://cabin.gd")
+const Cleaning = preload("res://cleaning.gd")
+const BOAT_MODELS = [preload("res://assets/marigold_skiff.glb"), preload("res://assets/puffin.glb"), preload("res://assets/kittiwake.glb")]
+const BOATS = ["Marigold", "Puffin", "Kittiwake"]
+const BOAT_PRICE = [0, 320, 850]
+const BOAT_SPEED = [1.0, 1.3, 1.65]
+const BOAT_NOTES = ["Grandad's old skiff. Slow and steady.", "A little motor launch, 30% faster.", "A fast wheelhouse boat, 65% faster."]
+const SPLASH = preload("res://assets/audio/splash.wav")
+const NIBBLE = preload("res://assets/audio/bite.wav")
+const CLICK = preload("res://assets/audio/reel.wav")
+const CHIME = preload("res://assets/audio/land.wav")
+const SAVE_PATH := "user://island.cfg"
+const OUTDOOR_FAR := 1600.0
+const INDOOR_FAR := 185.0
+# The hotbar: the cooler, the rod and the map are slots; the backpack is a button at the end.
+enum Slot { COOLER, ROD, MAP, BACKPACK }
+enum Phase { SAIL, CAST, WAIT, BITE, REEL, LANDED }
+
+# Walking: the walk cycle follows the ground covered (see paint.gdshader), Shift runs, Space jumps.
+const GAIT_CYCLE := 1.05
+const RUN_CYCLE := 1.9
+const WALK_SPEED := 2.2
+const RUN_SPEED := 3.9
+const STEP_UP := .65
+const JUMP_SPEED := 4.3
+const GRAVITY := 15.0
+# The camera, close behind you on foot and a little farther back in a boat.
+const WALK_VIEW := Vector3(0, 3.3, 4.7)
+const WALK_AIM := Vector3(0, 1.35, -2.6)
+const BOAT_VIEW := Vector3(0, 4.6, 7.8)
+const BOAT_AIM := Vector3(0, 1.3, -3.4)
+const CAST_REACH := 9.5
+
+var world := World.new()
+var hud := HUD.new()
+var reel := preload("res://circle_reel.gd").new()
+var touch := preload("res://touch.gd").new()
+var cleaning := Cleaning.new()
+var cabin := Cabin.new()
+var shops := {}
+var camera := Camera3D.new()
+var audio := AudioStreamPlayer.new()
+var boat := Node3D.new()
+var hull: Node3D
+var angler := Node3D.new()
+var walker := Node3D.new()
+var gait := ShaderMaterial.new()
+var seated_paint: ShaderMaterial
+var rod: MeshInstance3D
+var line_mesh: MeshInstance3D
+var float_body := Node3D.new()
+var carried_cooler: Node3D
+var boat_cooler: Node3D
+var prize: Node3D
+var mat_cache: Dictionary
+
+# Where you are and what you're doing.
+var phase := Phase.SAIL
+var walking := true
+var inside := ""
+var through_door := false
+var launching := false
+var active_slot := Slot.ROD
+var frame := Vector3.ZERO
+var view_yaw := 0.0
+var view_pitch := -.05
+var camera_distance := 1.0
+var camera_pull := 1.0
+var camera_probe := SphereShape3D.new()
+var look_pending := false
+var look_distance := 0.0
+var mouse_at := Vector2.ZERO
+var speed := 0.0
+var clock := 0.0
+var timer := 0.0
+var note := ""
+var taps := false
+var aimed := false
+var aim_point := Vector3.ZERO
+var tip := Vector3.ZERO
+var cast_from := Vector3.ZERO
+var cast_at := Vector3.ZERO
+var target := 0
+var target_size := 1.0
+var tension := 0.0
+var next_tick := 0.0
+var land_time := 0.0
+var land_from := Vector3.ZERO
+var sleep_time := 0.0
+var bedside := Vector3.ZERO
+var card_item := ""
+var card_shop := ""
+var ui_tick := 0.0
+var autosave := 0.0
+var toast_time := 0.0
+
+# The walk and the jump.
+var strolling := false
+var running := false
+var run_amount := 0.0
+var jump_h := 0.0
+var jump_v := 0.0
+var airborne := false
+var ground_y := 0.0
+var land_crouch := 0.0
+var air_pose := 0.0
+var arms_free := 0.0
+var walk_phase := 0.0
+var walk_amount := 0.0
+var last_feet := Vector2.ZERO
+var step_lift := 0.0
+var turn_from := 0.0
+
+# What you have: coins, the catch in your cooler (whole, scaled and filleted, by kind), the journal, gear and boats.
+var money := 20
+var day_minutes := 540.0
+var hold: Array = []
+var scaled: Array = []
+var fillets: Array = []
+var counts: Array = []
+var biggest: Array = []
+var biggest_lure: Array = []
+var lures_owned := [true, false, false, false]
+var colours_owned := [true, false, false, false]
+var lure := 0
+var colour := 0
+var charm := -1
+var boats_owned := [true, false, false]
+var boat_kind := 0
+var logbook := ConfigFile.new()
+
+# What's on show in each shop: room, where you come in, the walls, and the things you can click.
+var SHOPS := {}
+
+func shop_defs() -> void:
+	var rod_lie := Basis(Vector3(0, -.92, 0), Vector3(.92, 0, 0), Vector3(0, 0, .92))
+	SHOPS["lures"] = {
+		"room": preload("res://assets/tackle_room.glb"), "entry": Vector3(2.35, 0, 1.45), "door": Vector3(2.35, 0, 2.0),
+		"bounds": Rect2(-2.95, -1.95, 5.95, 3.95),
+		"walls": [Rect2(1.05, -2.4, 2.2, 1.75), Rect2(-2.45, -.5, 2.7, 1.1), Rect2(-3.2, .7, 1.75, 1.3)],
+		"items": [
+			{"id": "lure:0", "scene": preload("res://assets/lure_spinner.glb"), "at": Vector3(-2.05, .712, .05), "scale": 1.3, "spin": true},
+			{"id": "lure:1", "scene": preload("res://assets/lure_fly.glb"), "at": Vector3(-1.4, .712, .05), "scale": 1.3, "spin": true},
+			{"id": "lure:2", "scene": preload("res://assets/lure_crab.glb"), "at": Vector3(-.78, .712, .05), "scale": 1.3, "spin": true},
+			{"id": "lure:3", "scene": preload("res://assets/lure_jig.glb"), "at": Vector3(-.15, .712, .05), "scale": 1.3, "spin": true},
+			{"id": "colour:1", "scene": preload("res://assets/colour_silver.glb"), "at": Vector3(-2.75, .12, 1.3), "scale": 1.5},
+			{"id": "colour:2", "scene": preload("res://assets/colour_red.glb"), "at": Vector3(-2.3, .12, 1.4), "scale": 1.5},
+			{"id": "colour:3", "scene": preload("res://assets/colour_glow.glb"), "at": Vector3(-1.85, .12, 1.3), "scale": 1.5},
+		],
+		"decor": [[preload("res://assets/cooler_tin.glb"), Vector3(-2.9, 0, -1.4), .8, .4]],
+		"keeper": preload("res://assets/folk_gentleman.glb"), "keeper_at": Vector3(2.1, 0, -1.75),
+		"greeting": "Lures and paints. Hand-tied ones come later.",
+	}
+	var boat_items := []
+	for k in 3:
+		boat_items.append({"id": "boat:%d" % k, "scene": BOAT_MODELS[k], "at": Vector3(-3.6 + 3.6 * k, .62, -.3), "scale": .58, "turn": PI / 2, "lift": .12})
+	SHOPS["boats"] = {
+		"room": preload("res://assets/boat_room.glb"), "entry": Vector3(4.9, 0, 2.2), "door": Vector3(4.9, 0, 2.75),
+		"bounds": Rect2(-5.9, -3.1, 11.8, 6.0),
+		"walls": [Rect2(-4.4, -1.8, 1.6, 2.9), Rect2(-.8, -1.8, 1.6, 2.9), Rect2(2.8, -1.8, 1.6, 2.9), Rect2(3.5, -2.9, 2.6, 1.4), Rect2(-6.0, -.1, 1.0, 2.0)],
+		"items": boat_items,
+		"keeper": preload("res://assets/folk_fisherman.glb"), "keeper_at": Vector3(4.6, 0, -2.75),
+		"camera_size": 9.6, "camera_offset": Vector3(3.2, 6.6, 9.6), "camera_aim": Vector3(0, .8, 0),
+		"lights": [[Vector3(-3.6, 3.0, 0), Color("#ffd89a"), 1.5, 6.0], [Vector3(3.6, 3.0, 0), Color("#ffd89a"), 1.5, 6.0], [Vector3(0, 3.0, 1.5), Color("#ffb863"), 1.0, 6.0]],
+		"greeting": "Sound boats. Buy one and we'll launch it for you.",
+	}
+	SHOPS["pets"] = {
+		"room": preload("res://assets/pet_room.glb"), "entry": Vector3(2.35, 0, 1.45), "door": Vector3(2.35, 0, 2.0),
+		"bounds": Rect2(-3.3, -2.3, 6.6, 4.4),
+		"walls": [Rect2(1.2, -2.4, 2.2, 1.6), Rect2(-1.4, -2.2, 1.6, .9), Rect2(-3.1, -1.3, 1.0, .9), Rect2(.7, .6, .6, .6)],
+		"items": [
+			{"id": "pet:dog", "scene": preload("res://assets/pet_dog.glb"), "at": Vector3(-2.2, .16, .55), "scale": 1.5, "turn": .6},
+			{"id": "pet:cat", "scene": preload("res://assets/cat_tabby.glb"), "at": Vector3(-.2, 0, .95), "scale": .75, "turn": .4},
+			{"id": "pet:rabbit", "scene": preload("res://assets/pet_rabbit.glb"), "at": Vector3(-.6, .86, -1.7), "scale": 1.5, "turn": .3},
+			{"id": "pet:parrot", "scene": preload("res://assets/pet_parrot.glb"), "at": Vector3(1.0, 1.52, .9), "scale": 1.5, "turn": .4},
+			{"id": "pet:goldfish", "scene": preload("res://assets/pet_goldfish.glb"), "at": Vector3(2.7, 1.02, -1.1), "scale": 1.4},
+		],
+		"keeper": preload("res://assets/folk_lady.glb"), "keeper_at": Vector3(2.1, 0, -1.85),
+		"greeting": "Pets are coming soon. Have a look round!",
+	}
+	SHOPS["clothes"] = {
+		"room": preload("res://assets/clothes_room.glb"), "entry": Vector3(2.35, 0, 1.45), "door": Vector3(2.35, 0, 2.0),
+		"bounds": Rect2(-3.3, -2.3, 6.6, 4.4),
+		"walls": [Rect2(1.2, -2.4, 2.2, 1.6), Rect2(-2.65, .1, 3.7, .5), Rect2(.3, .95, 1.4, .5), Rect2(-3.4, -2.4, 3.2, .45)],
+		"items": [
+			{"id": "clothes:coat_oilskin", "scene": preload("res://assets/coat_oilskin.glb"), "at": Vector3(-2.0, .45, .35), "lift": .05},
+			{"id": "clothes:jumper_knit", "scene": preload("res://assets/jumper_knit.glb"), "at": Vector3(-1.0, .55, .35), "lift": .05},
+			{"id": "clothes:boots_wader", "scene": preload("res://assets/boots_wader.glb"), "at": Vector3(.3, 0, .35), "turn": .3},
+			{"id": "clothes:hat_straw", "scene": preload("res://assets/hat_straw.glb"), "at": Vector3(.65, .31, 1.2), "spin": true},
+			{"id": "clothes:hat_cap", "scene": preload("res://assets/hat_cap.glb"), "at": Vector3(1.05, .42, 1.2), "spin": true},
+			{"id": "clothes:hat_beanie", "scene": preload("res://assets/hat_beanie.glb"), "at": Vector3(1.42, .44, 1.2), "spin": true},
+		],
+		"keeper": preload("res://assets/folk_stall_lady.glb"), "keeper_at": Vector3(2.1, 0, -1.85),
+		"greeting": "New clothes are coming soon. Have a look round!",
+	}
+
+const PETS := {"dog": ["Dog", 400, "A loyal pup to walk the wharf with you."], "cat": ["Tabby cat", 250, "Naps in the shack and keeps you company."], "rabbit": ["Rabbit", 150, "A soft bunny for a hutch by the shack."], "parrot": ["Parrot", 300, "Chatters from your shoulder."], "goldfish": ["Goldfish", 60, "A little friend in a bowl."]}
+const CLOTHES := {"coat_oilskin": ["Oilskin coat", 120, "Keeps the rain and spray off."], "jumper_knit": ["Fisher's jumper", 90, "A warm cable-knit jumper."], "boots_wader": ["Waders", 70, "For wading out from the beach."], "hat_straw": ["Straw hat", 40, "Shade for long sunny days."], "hat_cap": ["Sailor's cap", 30, "A smart blue cap."], "hat_beanie": ["Wool beanie", 30, "Snug on a cold morning."]}
+
+func _ready() -> void:
+	Map.load_map()
+	shop_defs()
+	add_child(audio)
+	add_child(world)
+	mat_cache = world.mat_cache
+	add_child(cabin)
+	cabin.hide()
+	var k := 0
+	for name in SHOPS:
+		var room := ShopRoom.new()
+		add_child(room)
+		room.setup(SHOPS[name], Vector3(520 + k * 140, 100, 400))
+		shops[name] = room
+		k += 1
+	add_child(camera)
+	camera.environment = world.environment
+	camera.fov = 50
+	camera.far = OUTDOOR_FAR
+	camera.near = .1
+	# Your boat and you sitting in it; you on foot.
+	add_child(boat)
+	boat.add_child(angler)
+	angler.add_child(world.painted(preload("res://assets/angler.glb")))
+	angler.scale = Vector3.ONE * .70
+	angler.position.y = .19
+	seated_paint = mat_cache["boat_paint"].duplicate()
+	for part in angler.find_children("*", "MeshInstance3D", true, false): part.material_override = seated_paint
+	boat_cooler = world.painted(preload("res://assets/cooler.glb"))
+	boat.add_child(boat_cooler)
+	boat_cooler.position = Vector3(-.91, .225, -.42)
+	add_child(walker)
+	walker.add_child(world.painted(preload("res://assets/walker.glb")))
+	gait = mat_cache["boat_paint"].duplicate()
+	for part in walker.find_children("*", "MeshInstance3D", true, false): part.material_override = gait
+	walker.scale = Vector3.ONE * .72
+	carried_cooler = world.painted(preload("res://assets/cooler.glb"))
+	walker.add_child(carried_cooler)
+	carried_cooler.scale = Vector3.ONE / .72
+	carried_cooler.position = Vector3(0, .60, .78)
+	rod = cord(walker, "69432c")
+	line_mesh = cord(self, "f4e3b7")
+	for color in ["69432c", "f4e3b7"]:
+		world.paint(color).cull_mode = BaseMaterial3D.CULL_DISABLED
+		world.paint(color).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	add_child(float_body)
+	world.bead(float_body, Vector3(0, .045, 0), Vector3(.09, .12, .09), "f8ddac")
+	world.bead(float_body, Vector3(0, .14, 0), Vector3(.084, .085, .084), "e55e3e")
+	world.bead(float_body, Vector3(0, .26, 0), Vector3(.023, .095, .023), "f6be59")
+	float_body.hide()
+	var canvas := CanvasLayer.new()
+	add_child(canvas)
+	hud.reel = reel
+	hud.game = self
+	canvas.add_child(hud)
+	add_child(cleaning)
+	cleaning.setup(self, canvas, Map.spot("board"), Map.spot("bench").y)
+	touch.game = self
+	touch.hud = hud
+	canvas.add_child(touch)
+	for record in [hold, scaled, fillets, counts, biggest, biggest_lure]: record.resize(Catalog.COUNT)
+	for i in Catalog.COUNT:
+		hold[i] = 0
+		scaled[i] = 0
+		fillets[i] = 0
+		counts[i] = 0
+		biggest[i] = 0.0
+		biggest_lure[i] = -1
+	load_game()
+	hud.counts = counts
+	frame = actor().position
+	update_camera(1.0)
+	refresh_hud()
+
+func cord(parent: Node3D, color: String) -> MeshInstance3D:
+	var node := world.mesh_node(parent, ImmediateMesh.new(), world.paint(color))
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+func draw_cord(node: MeshInstance3D, a: Vector3, b: Vector3, bow: Vector3, width: float) -> void:
+	var mesh: ImmediateMesh = node.mesh
+	mesh.clear_surfaces()
+	var side := (b - a).cross(camera.global_position - node.to_global((a + b) * .5)).normalized() * width
+	if node == rod: side = Vector3.RIGHT * width
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in 13:
+		var t := i / 12.0
+		var p := a.lerp(b, t) + bow * (4 * t * (1 - t))
+		mesh.surface_add_vertex(p - side)
+		mesh.surface_add_vertex(p + side)
+	mesh.surface_end()
+
+func sound(sample: AudioStream, volume: float) -> void:
+	audio.stream = sample
+	audio.volume_db = volume
+	audio.play()
+
+func actor() -> Node3D:
+	return walker if walking else boat
+
+# ---------------------------------------------------------------- saving
+func load_game() -> void:
+	logbook.load(SAVE_PATH)
+	for i in Catalog.COUNT:
+		var key: String = Catalog.KEYS[i]
+		hold[i] = maxi(0, logbook.get_value("cooler", key, 0))
+		scaled[i] = maxi(0, logbook.get_value("scaled", key, 0))
+		fillets[i] = maxi(0, logbook.get_value("fillets", key, 0))
+		counts[i] = maxi(0, logbook.get_value("journal", key, 0))
+		biggest[i] = float(logbook.get_value("biggest", key, 0.0))
+		biggest_lure[i] = int(logbook.get_value("biggest_lure", key, -1))
+	money = logbook.get_value("island", "coins", 20)
+	day_minutes = logbook.get_value("island", "time", 540.0)
+	for key in ["lures_owned", "colours_owned", "boats_owned"]:
+		var saved: Array = logbook.get_value("island", key, [])
+		if saved.size() == get(key).size(): set(key, saved.duplicate())
+	lures_owned[0] = true
+	colours_owned[0] = true
+	boats_owned[0] = true
+	lure = clampi(logbook.get_value("island", "lure", 0), 0, Catalog.LURES.size() - 1)
+	if not lures_owned[lure]: lure = 0
+	colour = clampi(logbook.get_value("island", "colour", 0), 0, Catalog.COLOURS.size() - 1)
+	if not colours_owned[colour]: colour = 0
+	set_boat(clampi(logbook.get_value("island", "boat_kind", 0), 0, 2))
+	if not boats_owned[boat_kind]: set_boat(0)
+	boat.position = Map.spot("boat_berth")
+	boat.rotation.y = PI / 2
+	var saved_boat: Vector3 = logbook.get_value("island", "boat", boat.position)
+	if Map.water(saved_boat.x, saved_boat.z, .8): boat.position = Vector3(saved_boat.x, 0, saved_boat.z)
+	boat.rotation.y = logbook.get_value("island", "heading", boat.rotation.y)
+	var feet: Vector3 = logbook.get_value("island", "feet", Map.spot("start"))
+	var afloat: bool = logbook.get_value("island", "afloat", false)
+	if afloat:
+		set_walking(false, feet)
+	else:
+		if Map.ground(feet.x, feet.z) < 0: feet = Map.spot("start")
+		set_walking(true, Vector3(feet.x, Map.ground(feet.x, feet.z), feet.z))
+		walker.rotation.y = logbook.get_value("island", "facing", PI)
+	active_slot = clampi(logbook.get_value("island", "slot", Slot.ROD), 0, 1)
+	view_yaw = 0.0
+
+func save_game() -> void:
+	for i in Catalog.COUNT:
+		var key: String = Catalog.KEYS[i]
+		logbook.set_value("cooler", key, hold[i])
+		logbook.set_value("scaled", key, scaled[i])
+		logbook.set_value("fillets", key, fillets[i])
+		logbook.set_value("journal", key, counts[i])
+		logbook.set_value("biggest", key, biggest[i])
+		logbook.set_value("biggest_lure", key, biggest_lure[i])
+	var feet := walker.position
+	if inside != "": feet = Map.spot(inside + "_door")
+	var state := {"coins": money, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
+		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
+		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD}
+	for key in state: logbook.set_value("island", key, state[key])
+	logbook.save(SAVE_PATH)
+
+# ---------------------------------------------------------------- the catch and the cooler
+func cooler_load() -> int:
+	var total := 0
+	for i in Catalog.COUNT: total += hold[i] + scaled[i] + fillets[i]
+	return total
+
+func cooler_full() -> bool:
+	return cooler_load() >= Catalog.COOLER_ROOM
+
+func cargo_value() -> int:
+	var value := 0
+	for i in Catalog.COUNT: value += roundi((hold[i] + scaled[i] * Catalog.SCALED_PRICE + fillets[i] * Catalog.FILLET_PRICE) * Catalog.PRICE[i])
+	return value
+
+func grip() -> float:
+	return Catalog.GRIP[lure]
+
+func luck() -> float:
+	return Catalog.LUCK[colour]
+
+func toast(message: String, seconds := 3.5) -> void:
+	hud.toast = message
+	toast_time = seconds
+	hud.queue_redraw()
+
+func set_boat(k: int) -> void:
+	boat_kind = k
+	if is_instance_valid(hull): hull.queue_free()
+	hull = world.painted(BOAT_MODELS[k])
+	boat.add_child(hull)
+	boat.move_child(hull, 0)
+
+func pay(cost: int) -> bool:
+	if money < cost:
+		toast("Not enough coins: %d more needed" % (cost - money))
+		return false
+	money -= cost
+	return true
+
+# ---------------------------------------------------------------- walking, boarding and doors
+func set_walking(value: bool, feet: Vector3) -> void:
+	walking = value
+	walker.position = feet
+	airborne = false
+	jump_h = 0.0
+	land_crouch = 0.0
+	walker.visible = value
+	angler.visible = not value
+	rod.reparent(actor(), false)
+	speed = 0
+	if value: walker.rotation.x = 0
+
+func near_jetty_board() -> bool:
+	return walking and inside == "" and walker.position.distance_to(Map.spot("jetty_board")) < 3.0 and boat.position.distance_to(Map.spot("boat_berth")) < 1.5
+
+func near_berth() -> bool:
+	return not walking and boat.position.distance_to(Map.spot("boat_berth")) < 6.0
+
+# What E does where you stand: [label, action] or [].
+func e_action() -> Array:
+	if phase != Phase.SAIL or sleep_time > 0 or cleaning.active or hud.panel != "" or through_door or airborne or launching: return []
+	if card_item != "": return ["Close", "close_card"]
+	if inside == "shack":
+		var local := walker.position - Cabin.ORIGIN
+		if local.z > 1.04: return ["Leave", "leave"]
+		if Cabin.beside_bed(local): return ["Sleep", "sleep"]
+		return []
+	if inside != "":
+		if shops[inside].at_door(walker.position - shops[inside].origin): return ["Leave", "leave"]
+		return []
+	if not walking:
+		if near_berth(): return ["Dock", "dock"]
+		return []
+	if near_jetty_board(): return ["Board", "board"]
+	for name in ["shack", "lures", "clothes", "pets", "boats"]:
+		if walker.position.distance_to(Map.spot(name + "_door")) < 1.6: return ["Go in", "enter:" + name]
+	if walker.position.distance_to(Map.spot("bench")) < 1.7: return ["Clean fish", "bench"]
+	if walker.position.distance_to(Map.spot("buyer_front")) < 1.8: return ["Sell fish", "buyer"]
+	return []
+
+func interact() -> void:
+	var act := e_action()
+	if act.is_empty(): return
+	var what: String = act[1]
+	match what:
+		"close_card":
+			card_item = ""
+		"leave":
+			if inside == "shack": leave_shack()
+			else: leave_shop()
+		"sleep":
+			bedside = walker.position
+			sleep_time = 4.0
+		"dock":
+			boat.position = Map.spot("boat_berth")
+			boat.rotation.y = PI / 2
+			set_walking(true, Map.spot("jetty_board"))
+			walker.rotation.y = PI
+			active_slot = Slot.ROD
+		"board":
+			set_walking(false, walker.position)
+		"bench":
+			if cooler_load() == 0: toast("Your cooler is empty. Go and catch something!")
+			else:
+				hud.panel = ""
+				cleaning.begin()
+		"buyer":
+			card_item = "buyer"
+			card_shop = ""
+		_:
+			if what.begins_with("enter:"): enter(what.substr(6))
+	ui_tick = 0
+	save_game()
+
+# E at a door: walk up to it, it swings in, you step through, and you're inside.
+func enter(name: String) -> void:
+	through_door = true
+	phase = Phase.SAIL
+	var door: Node3D = world.doors[name]
+	var hinge: Vector3 = door.position
+	var mid := hinge.x + .48
+	var front := Vector3(mid, Map.ground(mid, hinge.z + 1.0), hinge.z + 1.0)
+	var mouth := Vector3(mid, hinge.y, hinge.z + .05)
+	var lobby := Vector3(mid, hinge.y, hinge.z - .45)
+	var go := create_tween()
+	var lead := Vector2(front.x - walker.position.x, front.z - walker.position.z)
+	if lead.length() > .15:
+		var toward := atan2(lead.x, lead.y)
+		go.tween_property(walker, "rotation:y", walker.rotation.y + wrapf(toward - walker.rotation.y, -PI, PI), .1)
+		go.parallel().tween_property(walker, "position", front, clampf(lead.length() / 3.3, .12, .6))
+	go.tween_callback(func(): turn_from = walker.rotation.y)
+	go.tween_method(func(t: float): walker.rotation.y = lerp_angle(turn_from, PI, t), 0.0, 1.0, .1)
+	go.parallel().tween_property(door, "rotation:y", 1.5, .3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	go.parallel().tween_property(walker, "position", mouth, .3)
+	go.tween_property(walker, "position", lobby, .3)
+	go.tween_callback(arrive.bind(name))
+	go.tween_property(door, "rotation:y", 0.0, .3)
+
+func arrive(name: String) -> void:
+	inside = name
+	card_item = ""
+	rod.hide()
+	line_mesh.hide()
+	camera.far = INDOOR_FAR
+	gait.set_shader_parameter("daylight", 1.0)
+	if name == "shack":
+		walker.position = Cabin.ORIGIN + Cabin.ENTRY + Vector3(0, 0, .3)
+		walker.rotation.y = PI
+		camera.environment = cabin.ambience
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		cabin.show()
+		camera.size = 5.45
+		camera.position = Cabin.ORIGIN + Vector3(2.1, 4.55, 6.60)
+		camera.look_at(Cabin.ORIGIN + Vector3(0, .74, 0))
+		var step := create_tween()
+		step.tween_property(walker, "position", Cabin.ORIGIN + Cabin.ENTRY, .3)
+		step.tween_callback(func(): through_door = false)
+	else:
+		var room: Node3D = shops[name]
+		room.show()
+		room.place_camera(camera)
+		walker.position = room.origin + room.door
+		walker.rotation.y = PI
+		toast(room.greeting, 4.0)
+		var step := create_tween()
+		step.tween_property(walker, "position", room.origin + room.entry, .3)
+		step.tween_callback(func(): through_door = false)
+	ui_tick = 0
+
+func leave_shop() -> void:
+	through_door = true
+	card_item = ""
+	var room: Node3D = shops[inside]
+	var out := create_tween()
+	out.tween_property(walker, "rotation:y", walker.rotation.y + wrapf(0.0 - walker.rotation.y, -PI, PI), .1)
+	out.parallel().tween_property(walker, "position", room.origin + room.door + Vector3(0, 0, .2), .22)
+	out.tween_callback(step_outside)
+
+func leave_shack() -> void:
+	through_door = true
+	step_outside()
+
+func step_outside() -> void:
+	var name := inside
+	if name == "shack": cabin.hide()
+	else: shops[name].hide()
+	inside = ""
+	rod.show()
+	camera.environment = world.environment
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.far = OUTDOOR_FAR
+	var door: Node3D = world.doors[name]
+	var hinge: Vector3 = door.position
+	var mid := hinge.x + .48
+	walker.position = Vector3(mid, hinge.y, hinge.z - .45)
+	walker.rotation.y = 0.0
+	var front := Vector3(mid, Map.ground(mid, hinge.z + 1.1), hinge.z + 1.1)
+	frame = front
+	view_yaw = 0.0
+	camera_pull = 1.0
+	update_camera(1.0)
+	var go := create_tween()
+	go.tween_property(door, "rotation:y", 1.5, .22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	go.parallel().tween_property(walker, "position", front, .5).set_delay(.08)
+	go.tween_property(door, "rotation:y", 0.0, .3)
+	go.parallel().tween_callback(func(): through_door = false)
+	ui_tick = 0
+
+# ---------------------------------------------------------------- shop cards
+func pick_display(screen: Vector2) -> void:
+	var room: Node3D = shops[inside]
+	var i: int = room.item_at(camera, screen)
+	if i >= 0:
+		card_item = room.ids[i]
+		card_shop = inside
+	ui_tick = 0
+
+func card_text() -> Dictionary:
+	if card_item == "": return {}
+	var parts := card_item.split(":")
+	var kind: String = parts[0]
+	var title := ""
+	var lines: Array = []
+	var button := ""
+	var owned := ""
+	match kind:
+		"buyer":
+			var whole := 0
+			var clean := 0
+			var cut := 0
+			for i in Catalog.COUNT:
+				whole += hold[i]
+				clean += scaled[i]
+				cut += fillets[i]
+			title = "Fish buyer"
+			if whole + clean + cut == 0:
+				lines = ["Your cooler is empty.", "Bring me fish, whole or cleaned.", "Scaled fish fetch more, fillets most."]
+			else:
+				lines = ["In your cooler: %d" % (whole + clean + cut), "Whole %d   ·   Scaled %d   ·   Fillets %d" % [whole, clean, cut], "Scale and fillet at the bench for more."]
+				button = "Sell all  ·  %d coins" % cargo_value()
+		"lure":
+			var k := int(parts[1])
+			title = Catalog.LURES[k]
+			lines = ["Grip  ×%.2f" % Catalog.GRIP[k], Catalog.LURE_NOTES[k], "Yours for good once bought."]
+			if not lures_owned[k]: button = "Buy  ·  %d coins" % Catalog.LURE_PRICE[k]
+			elif lure == k: owned = "On your line"
+			else: button = "Put it on your line"
+		"colour":
+			var k := int(parts[1])
+			title = Catalog.COLOURS[k] + " paint"
+			lines = ["Luck  ×%.2f" % Catalog.LUCK[k], "Paints your lure: rarer fish bite more often.", "Yours for good once bought."]
+			if not colours_owned[k]: button = "Buy  ·  %d coins" % Catalog.COLOUR_PRICE[k]
+			elif colour == k: owned = "On your lure"
+			else: button = "Paint your lure"
+		"boat":
+			var k := int(parts[1])
+			title = BOATS[k]
+			lines = [BOAT_NOTES[k], "Speed  ×%.2f" % BOAT_SPEED[k]]
+			if not boats_owned[k]:
+				lines.append("We tow it down the slipway for you.")
+				button = "Buy  ·  %d coins" % BOAT_PRICE[k]
+			elif boat_kind == k: owned = "Your boat"
+			else:
+				lines.append("We'll bring it round to the jetty.")
+				button = "Sail this one"
+		"pet":
+			var info: Array = PETS[parts[1]]
+			title = info[0]
+			lines = [info[2], "%d coins" % info[1], "Coming soon."]
+			owned = "Not for sale yet"
+		"clothes":
+			var info: Array = CLOTHES[parts[1]]
+			title = info[0]
+			lines = [info[2], "%d coins" % info[1], "Coming soon."]
+			owned = "Not for sale yet"
+	return {"title": title, "lines": lines, "button": button, "owned": owned, "note": "%d coins" % money}
+
+func card_pressed() -> void:
+	var parts := card_item.split(":")
+	match parts[0]:
+		"buyer":
+			var value := cargo_value()
+			if value <= 0: return
+			var n := cooler_load()
+			money += value
+			for i in Catalog.COUNT:
+				hold[i] = 0
+				scaled[i] = 0
+				fillets[i] = 0
+			card_item = ""
+			sound(CHIME, -12)
+			toast("Sold %d fish for %d coins" % [n, value])
+		"lure":
+			var k := int(parts[1])
+			if not lures_owned[k]:
+				if not pay(Catalog.LURE_PRICE[k]): return
+				lures_owned[k] = true
+				toast("Bought the %s" % Catalog.LURES[k])
+			lure = k
+		"colour":
+			var k := int(parts[1])
+			if not colours_owned[k]:
+				if not pay(Catalog.COLOUR_PRICE[k]): return
+				colours_owned[k] = true
+				toast("Bought %s paint" % Catalog.COLOURS[k].to_lower())
+			colour = k
+		"boat":
+			var k := int(parts[1])
+			if not boats_owned[k]:
+				if not pay(BOAT_PRICE[k]): return
+				boats_owned[k] = true
+				card_item = ""
+				save_game()
+				launch_boat(k)
+				return
+			set_boat(k)
+			boat.position = Map.spot("boat_berth")
+			boat.rotation.y = PI / 2
+			toast("The %s is waiting at the jetty" % BOATS[k])
+	ui_tick = 0
+	save_game()
+
+# ---------------------------------------------------------------- the boat launch
+# You leave the boat shop and watch: the truck backs your new boat down the slipway on its trailer, the boat floats
+# off, the truck pulls away, and you're aboard.
+func launch_boat(k: int) -> void:
+	launching = true
+	through_door = true
+	var room: Node3D = shops["boats"]
+	room.hide()
+	inside = ""
+	camera.environment = world.environment
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.far = OUTDOOR_FAR
+	walker.hide()
+	var top := Map.spot("slip_top")
+	var water := Map.spot("slip_water")
+	var truck := world.painted(preload("res://assets/truck.glb"))
+	var trailer := world.painted(preload("res://assets/trailer.glb"))
+	var cargo := world.painted(BOAT_MODELS[k])
+	add_child(truck)
+	add_child(trailer)
+	trailer.add_child(cargo)
+	cargo.position = Vector3(0, .62, -.6)
+	cargo.rotation.y = PI / 2
+	# The truck faces up the yard (-z) and reverses, trailer first, toward the water (+z).
+	truck.rotation.y = PI
+	trailer.rotation.y = PI
+	var start_z := top.z - 9.0
+	var set_rig := func(z: float) -> void:
+		var tz := z + 2.25 + 2.85
+		truck.position = Vector3(top.x, maxf(Map.deck_at(top.x, z), Map.terrain(top.x, z)), z)
+		var ty := maxf(Map.deck_at(top.x, tz), Map.terrain(top.x, tz))
+		trailer.position = Vector3(top.x, ty, tz)
+		trailer.rotation.x = -atan2(ty - truck.position.y, tz - z) * .9
+	set_rig.call(start_z)
+	camera.position = top + Vector3(10.5, 6.5, 9.0)
+	camera.look_at(top + Vector3(0, 0, 8.0))
+	var go := create_tween()
+	go.tween_interval(.6)
+	go.tween_method(set_rig, start_z, top.z + 6.5, 4.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	go.tween_callback(func():
+		sound(SPLASH, -6)
+		var at := cargo.global_transform
+		trailer.remove_child(cargo)
+		add_child(cargo)
+		cargo.global_transform = at)
+	go.tween_method(func(t: float):
+		var from := Vector3(top.x, maxf(0.0, Map.deck_at(top.x, top.z + 9.0)) + .1, top.z + 10.5)
+		cargo.position = from.lerp(Vector3(water.x, 0, water.z), t)
+		cargo.rotation = Vector3(0, PI / 2, 0), 0.0, 1.0, 1.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	go.parallel().tween_method(set_rig, top.z + 6.5, start_z, 3.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT).set_delay(.4)
+	go.tween_callback(func():
+		cargo.queue_free()
+		truck.queue_free()
+		trailer.queue_free()
+		set_boat(k)
+		boat.position = Vector3(water.x, 0, water.z)
+		boat.rotation.y = -PI / 2
+		set_walking(false, walker.position)
+		launching = false
+		through_door = false
+		view_yaw = 0.0
+		frame = boat.position
+		toast("Your %s is in the water. Off you go!" % BOATS[k], 4.0)
+		save_game())
+
+# ---------------------------------------------------------------- camera
+func keep_camera_clear(pivot: Vector3, eye: Vector3, dt: float) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	camera_probe.radius = .24
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = camera_probe
+	query.collision_mask = 2
+	query.transform = Transform3D(Basis(), pivot)
+	query.motion = eye - pivot
+	var fraction := 1.0
+	if space:
+		fraction = space.cast_motion(query)[0]
+		if fraction <= 0.0: fraction = 1.0
+	camera_pull = fraction if fraction < camera_pull else move_toward(camera_pull, fraction, dt * 1.6)
+	return pivot.lerp(eye, camera_pull)
+
+func update_camera(dt: float) -> void:
+	if inside != "" or cleaning.active or launching: return
+	if not through_door: frame = frame.lerp(actor().position, 1 - exp(-dt * 5.0))
+	var offset := (WALK_VIEW if walking else BOAT_VIEW) * camera_distance
+	var eye := frame + offset.rotated(Vector3.RIGHT, view_pitch).rotated(Vector3.UP, view_yaw)
+	var aim := frame + (WALK_AIM if walking else BOAT_AIM).rotated(Vector3.UP, view_yaw)
+	if through_door: eye = (frame + Vector3(0, 1.15, 0)).lerp(eye, camera_pull)
+	else: eye = keep_camera_clear(actor().position + Vector3(0, 1.15, 0), eye, dt)
+	eye.y = maxf(eye.y, .6)
+	camera.position = eye
+	camera.look_at(aim)
+
+# ---------------------------------------------------------------- input
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouse: mouse_at = event.position
+	if cleaning.active:
+		cleaning.handle(event)
+		return
+	if hud.title_open:
+		var enter_key: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]
+		var click: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and hud.play_button().has_point(event.position)
+		if enter_key or click:
+			hud.title_open = false
+			hud.queue_redraw()
+			get_viewport().set_input_as_handled()
+		return
+	if launching: return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		look_pending = event.pressed and inside == "" and hud.panel == ""
+		look_distance = 0.0
+		return
+	if event is InputEventMouseMotion and look_pending:
+		if not (event.button_mask & MOUSE_BUTTON_MASK_RIGHT): look_pending = false
+		else:
+			look_distance += event.relative.length()
+			if look_distance >= 4.0:
+				view_yaw = wrapf(view_yaw - event.relative.x * .006, -PI, PI)
+				view_pitch = clampf(view_pitch - event.relative.y * .004, -.5, .3)
+			return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_E:
+				if hud.panel == "": interact()
+			KEY_1: pick_slot(Slot.COOLER)
+			KEY_2: pick_slot(Slot.ROD)
+			KEY_3, KEY_M: pick_slot(Slot.MAP)
+			KEY_4, KEY_B, KEY_TAB, KEY_I: pick_slot(Slot.BACKPACK)
+			KEY_J:
+				if phase == Phase.SAIL: hud.panel = "" if hud.panel == "journal" else "journal"
+			KEY_ESCAPE:
+				hud.panel = ""
+				card_item = ""
+		ui_tick = 0
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var slot: int = hud.slot_at(event.position)
+		if slot >= 0:
+			pick_slot(slot)
+			get_viewport().set_input_as_handled()
+			return
+		if hud.panel != "":
+			hud.click(event.position)
+			get_viewport().set_input_as_handled()
+			return
+		if card_item != "":
+			if hud.card_button.has_point(event.position): card_pressed()
+			elif not hud.card_rect().has_point(event.position) and inside != "": pick_display(event.position)
+			get_viewport().set_input_as_handled()
+			return
+		if inside != "" and inside != "shack" and not through_door:
+			pick_display(event.position)
+			return
+		if phase == Phase.BITE: taps = true
+		elif phase == Phase.LANDED: taps = true
+		elif phase == Phase.SAIL and inside == "":
+			if active_slot != Slot.ROD:
+				pick_slot(Slot.ROD)
+				return
+			var at: Variant = Plane(Vector3.UP, 0).intersects_ray(camera.project_ray_origin(event.position), camera.project_ray_normal(event.position))
+			if at is Vector3 and Vector2(actor().position.x - at.x, actor().position.z - at.z).length() <= CAST_REACH and Map.castable(at.x, at.z) and clear_of_boat(at):
+				aim_point = at
+				aimed = true
+				taps = true
+			else:
+				var q: Variant = cast_spot()
+				if q != null:
+					taps = true
+				else:
+					toast("Move closer to the water", 2.0)
+	if event is InputEventMouseButton and event.pressed and inside == "" and hud.panel == "":
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP: camera_distance = maxf(.7, camera_distance - .08)
+		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN: camera_distance = minf(1.45, camera_distance + .08)
+	if event is InputEventKey and event.keycode == KEY_SPACE and event.pressed and not event.echo:
+		if walking and phase == Phase.SAIL and hud.panel == "":
+			if can_jump(): jump()
+		elif phase != Phase.SAIL or not walking:
+			if not walking and phase == Phase.SAIL and active_slot != Slot.ROD: pick_slot(Slot.ROD)
+			else: taps = true
+
+func pick_slot(slot: int) -> void:
+	if phase != Phase.SAIL or cleaning.active: return
+	match slot:
+		Slot.MAP:
+			hud.panel = "" if hud.panel == "map" else "map"
+		Slot.BACKPACK:
+			hud.panel = "" if hud.panel in ["backpack", "journal"] else "backpack"
+		4:
+			hud.panel = "" if hud.panel == "journal" else "journal"
+		_:
+			active_slot = slot
+			hud.panel = ""
+	ui_tick = 0
+
+# ---------------------------------------------------------------- moving
+func movement() -> Vector2:
+	if hud.panel != "" or launching: return Vector2.ZERO
+	var axis := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	axis += Vector2(int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A)), int(Input.is_key_pressed(KEY_S)) - int(Input.is_key_pressed(KEY_W)))
+	return axis.limit_length().rotated(0.0 if inside != "" else -view_yaw)
+
+func navigate(dt: float) -> void:
+	var axis := movement()
+	speed = move_toward(speed, axis.length(), dt * (1.7 if axis.length() > 0 else 1.2))
+	if axis.length() > .02:
+		boat.rotation.y = lerp_angle(boat.rotation.y, atan2(-axis.y, axis.x), 1 - exp(-dt * 5.8))
+	var direction := Vector3(cos(boat.rotation.y), 0, -sin(boat.rotation.y))
+	var p: Vector3 = boat.position + direction * dt * 4.0 * speed * float(BOAT_SPEED[boat_kind])
+	if Map.water(p.x, p.z, 1.15): boat.position = Vector3(p.x, boat.position.y, p.z)
+	elif not Map.water(boat.position.x, boat.position.z, 1.15) and Map.water(p.x, p.z): boat.position = Vector3(p.x, boat.position.y, p.z)
+	else: speed = move_toward(speed, 0.0, dt * 4.0)
+
+func walk(dt: float) -> void:
+	if through_door:
+		strolling = true
+		return
+	strolling = false
+	if sleep_time > 0 or card_item != "": return
+	var axis := movement()
+	if axis.length() < .05: return
+	strolling = true
+	if inside != "": axis = axis.rotated(-atan2(2.1, 6.60))
+	running = (Input.is_key_pressed(KEY_SHIFT) or (touch.shown and axis.length() > .97)) and inside == ""
+	var pace := lerpf(WALK_SPEED, RUN_SPEED, run_amount) if not airborne else (RUN_SPEED if running else WALK_SPEED)
+	var step := axis * dt * pace
+	if inside != "":
+		for delta in [Vector3(step.x, 0, 0), Vector3(0, 0, step.y)]:
+			var p: Vector3 = walker.position + delta
+			var ok: bool = Cabin.walkable(p - Cabin.ORIGIN) if inside == "shack" else shops[inside].walkable(p - shops[inside].origin)
+			if ok: walker.position = p
+	elif not stride(Vector3(step.x, 0, step.y)):
+		stride(Vector3(step.x, 0, 0))
+		stride(Vector3(0, 0, step.y))
+	walker.rotation.y = lerp_angle(walker.rotation.y, atan2(axis.x, axis.y), 1 - exp(-dt * 10))
+
+func stride(delta: Vector3) -> bool:
+	if delta.length() < .0001: return false
+	var p: Vector3 = walker.position + delta
+	var y := Map.ground(p.x, p.z)
+	if y < 0:
+		var past: Vector3 = p + delta.normalized() * .22
+		var beyond := Map.ground(past.x, past.z)
+		if beyond < 0 or absf(beyond - walker.position.y) > STEP_UP: return false
+		y = beyond
+	if airborne:
+		if y - (walker.position.y) > STEP_UP: return false
+		ground_y = y
+		jump_h = walker.position.y - y
+		if jump_h <= 0: touch_down()
+		walker.position = Vector3(p.x, ground_y + jump_h, p.z)
+		return true
+	if y - walker.position.y > STEP_UP: return false
+	step_lift = clampf(step_lift + walker.position.y - y, -.8, .8)
+	walker.position = Vector3(p.x, y, p.z)
+	return true
+
+func can_jump() -> bool:
+	return walking and inside == "" and not airborne and phase == Phase.SAIL and not through_door and not cleaning.active and sleep_time <= 0 and hud.panel == "" and card_item == ""
+
+func jump() -> void:
+	airborne = true
+	jump_v = JUMP_SPEED
+	jump_h = 0.0
+	ground_y = walker.position.y
+	land_crouch = 0.0
+
+func touch_down() -> void:
+	airborne = false
+	jump_h = 0.0
+	jump_v = 0.0
+	walker.position.y = ground_y
+	land_crouch = 1.0
+
+func fly(dt: float) -> void:
+	if not airborne: return
+	jump_v -= GRAVITY * dt
+	jump_h += jump_v * dt
+	var below := Map.ground(walker.position.x, walker.position.z)
+	if below >= 0: ground_y = below
+	if walker.position.y - ground_y + jump_v * dt <= 0 and jump_v < 0: touch_down()
+	else: walker.position.y = ground_y + maxf(0.0, jump_h)
+
+func ease_steps(dt: float) -> void:
+	step_lift = move_toward(step_lift * exp(-dt * 12), 0.0, dt * .4)
+
+func animate_gait(dt: float) -> void:
+	var feet := Vector2(walker.position.x, walker.position.z)
+	var moved := feet.distance_to(last_feet)
+	last_feet = feet
+	if moved > 1.5 or not walking: moved = 0.0
+	var going := strolling and moved > .0004 and not airborne
+	walk_amount = move_toward(walk_amount, 1.0 if going else 0.0, dt * (8.0 if going else 5.0))
+	run_amount = move_toward(run_amount, 1.0 if running and going else 0.0, dt * 4.0)
+	if not airborne: walk_phase = fmod(walk_phase + moved / lerpf(GAIT_CYCLE, RUN_CYCLE, run_amount), 1.0)
+	air_pose = move_toward(air_pose, 1.0 if airborne and jump_h > .05 else 0.0, dt * 9.0)
+	land_crouch = move_toward(land_crouch, 0.0, dt * 6.0)
+	var crouch := sin(PI * land_crouch) * .8 if land_crouch > 0 else 0.0
+	var free := walking and (inside != "" or (active_slot != Slot.COOLER and not rod.visible))
+	arms_free = move_toward(arms_free, 1.0 if free else 0.0, dt * 6.0)
+	gait.set_shader_parameter("arms_free", arms_free)
+	gait.set_shader_parameter("walk_phase", walk_phase)
+	gait.set_shader_parameter("walk_amount", walk_amount)
+	gait.set_shader_parameter("run_amount", run_amount)
+	gait.set_shader_parameter("jump_air", air_pose)
+	gait.set_shader_parameter("crouch", crouch)
+	walker.get_child(0).position.y = step_lift + gait_drop(walk_phase, walk_amount, run_amount) * (1.0 - air_pose) + crouch_drop(crouch) + run_bounce(walk_phase, walk_amount * run_amount) * (1.0 - air_pose)
+
+static func gait_angles(p: float, run := 0.0) -> Vector2:
+	var a := p - .1 - roundf(p - .1)
+	var b := p - .72 - roundf(p - .72)
+	var walk_g := Vector2(.46 * cos(TAU * p), .25 * exp(-pow(a / .08, 2)) + 1.05 * exp(-pow(b / .14, 2)))
+	var c := p - .12 - roundf(p - .12)
+	var d := p - .62 - roundf(p - .62)
+	var jog := Vector2(.62 * cos(TAU * p) + .12, .5 * exp(-pow(c / .07, 2)) + 1.75 * exp(-pow(d / .17, 2)))
+	return walk_g.lerp(jog, run)
+
+static func boot_low(g: Vector2) -> float:
+	var knee := Vector2(.77, 0) + Vector2(-.38, .02).rotated(-g.x)
+	var ankle := knee + Vector2(-.29, -.02).rotated(g.y - g.x)
+	var pitch := g.y - g.x
+	return ankle.x - .09 * cos(pitch) - .17 * absf(sin(pitch))
+
+static func foot_low(p: float, amount: float, run := 0.0) -> float:
+	return boot_low(gait_angles(p, run) * amount)
+
+static func gait_drop(p: float, amount: float, run := 0.0) -> float:
+	if amount < .001: return 0.0
+	return foot_low(0.25, 0.0) - minf(foot_low(p, amount, run), foot_low(fmod(p + .5, 1.0), amount, run))
+
+static func crouch_drop(crouch: float) -> float:
+	if crouch < .001: return 0.0
+	return boot_low(Vector2.ZERO) - boot_low(Vector2(.45, .95) * crouch)
+
+static func run_bounce(p: float, amount: float) -> float:
+	return amount * .07 * maxf(0.0, sin(TAU * 2.0 * (p - .12)))
+
+# ---------------------------------------------------------------- fishing
+func cast_spot() -> Variant:
+	if aimed:
+		aimed = false
+		return aim_point
+	var base := actor().position
+	var yaw := walker.rotation.y - PI / 2 if walking else boat.rotation.y
+	for angle in [0, .5, -.5, 1.1, -1.1, 1.7, -1.7, PI, 2.4, -2.4]:
+		for distance in [6.0, 8.0, 4.0, 2.8]:
+			var spot := Vector3(base.x + cos(yaw + angle) * distance, .02, base.z - sin(yaw + angle) * distance)
+			if Map.castable(spot.x, spot.z) and clear_of_boat(spot): return spot
+	return null
+
+func clear_of_boat(spot: Vector3) -> bool:
+	var local := boat.to_local(Vector3(spot.x, boat.position.y, spot.z))
+	var bow: float = 2.34 * [1.0, 1.18, 1.32][boat_kind]
+	return not (local.x > -2.6 and local.x < bow + .45 and absf(local.z) < 1.45)
+
+func start_cast(point: Vector3) -> void:
+	phase = Phase.CAST
+	strolling = false
+	timer = .86
+	cast_from = actor().to_global(tip)
+	cast_at = Vector3(point.x, 0.02, point.z)
+	if Map.waters(cast_at) == "creek": cast_at.y = Map.terrain(point.x, point.z) + .34
+	var night := day_minutes < 360 or day_minutes > 1140
+	target = Catalog.roll(Map.waters(cast_at), night, lure, colour)
+	target_size = Catalog.size_roll()
+	float_body.position = cast_from
+	float_body.show()
+	line_mesh.show()
+	if walking:
+		var v := Vector2(cast_at.x - walker.position.x, cast_at.z - walker.position.z)
+		walker.rotation.y = atan2(v.x, v.y)
+
+func land_catch() -> void:
+	reel.active = false
+	float_body.hide()
+	line_mesh.hide()
+	phase = Phase.LANDED
+	land_time = 0.0
+	sound(CHIME, -9)
+	var kg: float = Catalog.KG[target] * pow(target_size, 3)
+	var first: bool = counts[target] == 0
+	counts[target] += 1
+	var record: bool = kg > biggest[target]
+	if record:
+		biggest[target] = kg
+		biggest_lure[target] = lure
+	if cooler_full():
+		toast("Your cooler is full: the %s swims off. Sell at the fish house." % Catalog.NAMES[target], 4.0)
+		timer = -1.0
+	else:
+		hold[target] += 1
+		var line := "%s  ·  %s" % [Catalog.NAMES[target], Catalog.weight_text(kg)]
+		if first: line = "New in your journal!  " + line
+		elif record and counts[target] > 1: line += "  ·  Your biggest!"
+		toast(line, 4.0)
+		timer = 1.0
+	land_from = prize.global_position
+	save_game()
+
+func finish(message: String) -> void:
+	phase = Phase.SAIL
+	if message != "": toast(message, 2.5)
+	float_body.hide()
+	line_mesh.hide()
+	reel.active = false
+	if is_instance_valid(prize): prize.queue_free()
+	prize = null
+
+# The fish leaps out of the water by you, then shrinks away into the cooler.
+func animate_landed(dt: float) -> void:
+	land_time += dt
+	var cooler_at: Vector3 = (carried_cooler.global_position if walking else boat_cooler.global_position) + Vector3(0, .35, 0)
+	var show_at := actor().to_global(Vector3(.4, 1.5, .9) if walking else Vector3(.6, 1.6, .9))
+	if timer < 0:
+		# Full cooler: back into the sea.
+		var t := clampf(land_time / 1.2, 0, 1)
+		prize.position = land_from.lerp(cast_at, t) + Vector3.UP * sin(t * PI) * 1.2
+		if t >= 1:
+			sound(SPLASH, -10)
+			finish("")
+		return
+	var rise := smoothstep(0.0, .45, land_time)
+	var into := smoothstep(1.15, 1.75, land_time)
+	prize.position = land_from.lerp(show_at, rise).lerp(cooler_at, into) + Vector3.UP * .12 * sin(land_time * 6) * (1 - into)
+	prize.rotation.y = lerp_angle(prize.rotation.y, PI * .5 + .4 * sin(land_time * 3), 1 - exp(-dt * 4))
+	prize.scale = Vector3.ONE * Catalog.SIZE[target] * target_size * (1.0 - .95 * into)
+	if land_time > 1.8: finish("")
+
+# ---------------------------------------------------------------- the frame
+func _physics_process(dt: float) -> void:
+	if inside != "" and inside != "shack":
+		shops[inside].hovered = shops[inside].item_at(camera, mouse_at) if not through_door else -1
+		if card_item != "" and card_shop == inside: shops[inside].hovered = shops[inside].ids.find(card_item)
+	if hud.title_open:
+		world.animate(dt)
+		return
+	clock += dt
+	update_world(dt)
+	world.animate(dt)
+	if cleaning.active:
+		cleaning.advance(dt)
+		strolling = false
+		walker.hide()
+		rod.hide()
+		line_mesh.hide()
+		return
+	timer -= dt
+	var tap := taps
+	taps = false
+	var holding := (Input.is_action_pressed("ui_select") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) and hud.panel == ""
+	boat.position.y = .045 * sin(clock * 1.8)
+	boat.rotation.z = .021 * sin(clock * 1.5)
+	boat.rotation.x = .032 * sin(clock * 1.9 + .3)
+	angler.rotation.x = .025 * sin(clock * 1.9) - (.07 if phase == Phase.REEL else 0.0)
+	tip = Vector3(1.48, 1.85, .90) if not walking else Vector3(1.70, 2.18, .98)
+	if walking: tip = Vector3(.32, 2.05, 1.55)
+	var bend := .14
+	seated_paint.set_shader_parameter("cast_lift", 0)
+	gait.set_shader_parameter("cast_lift", 0)
+	if phase == Phase.CAST:
+		var wind := sin(PI * clampf((.86 - timer) / .39, 0, 1))
+		tip += Vector3(-.4 * wind, .94 * wind, -1.5 * wind) if walking else Vector3(-1.93 * wind, .94 * wind, -.38 * wind)
+		seated_paint.set_shader_parameter("cast_lift", wind)
+		gait.set_shader_parameter("cast_lift", wind)
+	elif phase == Phase.REEL:
+		tip.y -= tension * .48
+		bend += tension * .29
+	var hand := Vector3(.05, 1.06, .36) if walking else Vector3(.04, .92, .26)
+	draw_cord(rod, hand, tip, Vector3(0, bend, 0), .019)
+	animate_gait(dt)
+	animate_sleep(dt)
+	if phase != Phase.SAIL: speed = move_toward(speed, 0, dt * 2)
+	var free := hud.panel == "" and card_item == "" and inside == "" and not through_door and not launching
+	match phase:
+		Phase.SAIL:
+			if walking:
+				walk(dt)
+				fly(dt)
+				ease_steps(dt)
+			elif not launching: navigate(dt)
+			if tap and free and active_slot == Slot.ROD and not airborne:
+				var point: Variant = cast_spot()
+				if point != null: start_cast(point)
+				else: toast("Move closer to the water", 2.0)
+		Phase.CAST:
+			var t := clampf((.56 - timer) / .56, 0, 1)
+			if t == 0: cast_from = actor().to_global(tip)
+			float_body.position = cast_from.lerp(cast_at, t) + Vector3.UP * sin(t * PI) * 2.05
+			if timer <= 0:
+				phase = Phase.WAIT
+				sound(SPLASH, -6)
+				timer = randf_range(1.4, 3.2)
+		Phase.WAIT:
+			float_body.position.y = cast_at.y + .005 + .065 * sin(clock * 4)
+			if movement().length() > .3: finish("Reeled in")
+			elif timer <= 0:
+				phase = Phase.BITE
+				sound(NIBBLE, -9)
+				timer = 3.5
+		Phase.BITE:
+			float_body.position.y = cast_at.y - .11 + .055 * sin(clock * 17)
+			if tap or holding:
+				phase = Phase.REEL
+				var widen: float = grip() / pow(target_size, .8)
+				reel.begin(target, Catalog.RANK[target], Catalog.FIGHT[target], widen)
+				tension = .30
+				hud.panel = ""
+				prize = world.painted(Catalog.MODELS[target], true)
+				add_child(prize)
+				prize.scale = Vector3.ONE * Catalog.SIZE[target] * target_size
+				if target in Catalog.FLAT: prize.get_child(0).rotation.x = PI / 2
+			elif timer <= 0: finish("The fish slipped away")
+		Phase.REEL:
+			reel.advance(dt, holding)
+			tension = lerpf(tension, .45 if reel.on_target else .81, 1. - exp(-dt * 3.))
+			if reel.on_target and clock > next_tick:
+				sound(CLICK, -20)
+				next_tick = clock + .32
+			hud.queue_redraw()
+			var landing := actor().to_global(Vector3(.4, .12, 1.6) if walking else Vector3(.4, .12, 1.3))
+			landing.y = cast_at.y
+			var sway := Vector3(cos(reel.fish_angle) * .72, 0, sin(reel.fish_angle) * .38)
+			float_body.position = cast_at.lerp(landing, reel.progress) + sway * (1. - reel.progress)
+			prize.position = float_body.position + Vector3(0, -.25, 0)
+			prize.rotation.y = lerp_angle(prize.rotation.y, PI + sin(reel.fish_angle) * .66, 1. - exp(-dt * 4.))
+			if reel.escaped(): finish("The fish slipped the hook")
+			elif reel.progress >= 1.0: land_catch()
+		Phase.LANDED:
+			animate_landed(dt)
+	if phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL]:
+		draw_cord(line_mesh, actor().to_global(tip), float_body.position + Vector3.UP * .17, Vector3.DOWN * (.03 if phase == Phase.REEL else .24), .010)
+	elif phase == Phase.SAIL and inside == "" and rod.visible:
+		line_mesh.show()
+		draw_cord(line_mesh, actor().to_global(tip), actor().to_global(tip + Vector3(.02, -.46, .02)), Vector3.RIGHT * .018, .009)
+	sync_hands()
+	world.tide.set_shader_parameter("boat_xz", Vector2(boat.position.x, boat.position.z))
+	world.tide.set_shader_parameter("heading", Vector2(cos(boat.rotation.y), -sin(boat.rotation.y)))
+	world.tide.set_shader_parameter("speed", speed)
+	world.tide.set_shader_parameter("float_active", float(float_body.visible))
+	world.tide.set_shader_parameter("float_xz", Vector2(float_body.position.x, float_body.position.z))
+	update_camera(dt)
+
+# The rod shows while it's your slot or while you fish; the cooler is carried in front when it's your slot.
+func sync_hands() -> void:
+	var fishing := phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL]
+	var rod_out := inside == "" and sleep_time <= 0 and not launching and (fishing or (active_slot == Slot.ROD and phase == Phase.SAIL))
+	rod.visible = rod_out
+	walker.visible = walking
+	if not rod_out: line_mesh.hide()
+	carried_cooler.visible = walking and active_slot == Slot.COOLER and not fishing and phase != Phase.LANDED
+	boat_cooler.visible = not walking
+
+func animate_sleep(dt: float) -> void:
+	if sleep_time <= 0: return
+	sleep_time = maxf(0, sleep_time - dt)
+	var pose := smoothstep(0, .72, 4 - sleep_time) * smoothstep(0, .58, sleep_time)
+	walker.position = bedside.lerp(Cabin.ORIGIN + Vector3(-1.41, .76, .12), pose)
+	walker.rotation = Vector3(-PI * .5 * pose, walker.rotation.y if pose < .01 else 0.0, 0)
+	if sleep_time <= 0:
+		day_minutes = 420
+		walker.position = bedside
+		walker.rotation = Vector3.ZERO
+		toast("Rested until morning")
+		save_game()
+
+func update_world(dt: float) -> void:
+	if toast_time > 0:
+		toast_time -= dt
+		if toast_time <= 0:
+			hud.toast = ""
+			hud.queue_redraw()
+	day_minutes = fmod(day_minutes + dt * 2.4, 1440.0)
+	autosave += dt
+	if autosave >= 10:
+		save_game()
+		autosave = 0
+	ui_tick -= dt
+	if ui_tick > 0: return
+	ui_tick = .2
+	world.update_light(day_minutes)
+	seated_paint.set_shader_parameter("daylight", world.daylight)
+	seated_paint.set_shader_parameter("dusk", world.dusk)
+	gait.set_shader_parameter("daylight", 1.0 if inside != "" else world.daylight)
+	gait.set_shader_parameter("dusk", 0.0 if inside != "" else world.dusk)
+	refresh_hud()
+
+func refresh_hud() -> void:
+	hud.time_text = "%02d:%02d" % [int(day_minutes) / 60, int(day_minutes) % 60]
+	hud.money = money
+	hud.active_slot = active_slot
+	hud.load = cooler_load()
+	var act := e_action()
+	hud.e_label = act[0] if not act.is_empty() else ""
+	hud.card = card_text()
+	hud.player_pos = Vector2(actor().position.x, actor().position.z) if inside == "" else Vector2(Map.spot(inside + "_door").x, Map.spot(inside + "_door").z)
+	hud.player_heading = (walker.rotation.y if walking else boat.rotation.y + PI / 2)
+	hud.where = "" if inside != "" else ""
+	hud.queue_redraw()

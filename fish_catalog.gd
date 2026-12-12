@@ -1,96 +1,130 @@
 extends RefCounted
+# Every fish in the waters round the home island: names, models, how rare, what they sell for, how they fight, how big
+# they grow, where they live and which lures bring them. Also the lures and colours for the rig.
 
 const KEYS = ["sprat","wrasse","bass","mackerel","bream","grouper","moonfin","sunscale","ray","conger","catshark","gurnard","dory","cod","monkfish","sea_snake","octopus","blue_shark","hammerhead","sunfish","tuna","giant_squid"]
 const NAMES = ["Silver sprat","Copper wrasse","Lantern bass","Blue mackerel","Coral bream","Reef grouper","Velvet moonfin","Gilded sunscale","Thornback ray","Conger eel","Spotted catshark","Red gurnard","John dory","Harbour cod","Monkfish","Banded sea snake","Common octopus","Blue shark","Hammerhead shark","Ocean sunfish","Giant bluefin tuna","Giant squid"]
 const GRADES = ["Common","Uncommon","Rare","Legendary","Giant"]
 const RANK = [0,1,2,0,1,2,2,3, 1,1,1,0,2,0,2,2,2,3,3,3, 4,4]
 const PRICE = [5,12,30,7,16,38,46,95, 34,28,22,14,40,18,52,60,48,120,210,160, 420,650]
-# How hard each one fights, 0 to 1: bigger and rarer fish leave a narrower bar to keep on them.
-# The giants go past 1: their bar is a sliver, and only a strong rod widens it enough.
+# How hard each one fights, 0 to 1 and past it for the giants: the harder the fight, the narrower the reel bar.
 const FIGHT = [0.0,.2,.45,.1,.25,.6,.55,.8, .45,.5,.4,.15,.5,.3,.65,.7,.6,.85,1.0,.9, 1.3,1.38]
+# How big each one is shown (the model's scale): the starter fish stay small, the big ones are big.
+const SIZE = [.5,.62,.78,.6,.66,1.05,.85,.9, .95,1.15,.9,.66,.8,.95,1.15,1.0,.95,1.75,2.0,1.8, 2.3,2.5]
+# A usual one's weight in kilograms; each catch is a little bigger or smaller.
+const KG = [.1,.8,3.0,.6,1.2,9.0,4.0,6.0, 5.0,12.0,2.5,1.0,2.0,6.0,14.0,1.5,4.0,60.0,150.0,400.0, 300.0,250.0]
+const COUNT := 22
 # Built standing on edge so it lies flat on its side like the rest; it swims turned flat.
 const FLAT = [8]
 const MODELS = [preload("res://assets/sprat.glb"),preload("res://assets/wrasse.glb"),preload("res://assets/bass.glb"),preload("res://assets/mackerel.glb"),preload("res://assets/bream.glb"),preload("res://assets/grouper.glb"),preload("res://assets/moonfin.glb"),preload("res://assets/sunscale.glb"),
 	preload("res://assets/ray.glb"),preload("res://assets/conger.glb"),preload("res://assets/catshark.glb"),preload("res://assets/gurnard.glb"),preload("res://assets/dory.glb"),preload("res://assets/cod.glb"),preload("res://assets/monkfish.glb"),preload("res://assets/sea_snake.glb"),preload("res://assets/octopus.glb"),preload("res://assets/blue_shark.glb"),preload("res://assets/hammerhead.glb"),preload("res://assets/sunfish.glb"),
 	preload("res://assets/tuna.glb"),preload("res://assets/giant_squid.glb")]
-const COUNT := 22
-# Hotbar items after the fish.
-const BREAD := COUNT
-const WATER := COUNT+1
-const ROD := COUNT+2
-const COOLER := COUNT+3
 # Scaled fish sell for more, and a filleted one more again (all its portions together).
 const SCALED_PRICE := 1.35
 const FILLET_PRICE := 1.9
 # Fish with scales to take off; the rest (skin, rubbery or shark hide) go straight to the knife.
 const SCALY = [0,1,2,3,4,5,6,7,11,12,13]
+const COOLER_ROOM := 16
 
-# Three baits, bought once and kept: each raises the odds of the rarer fish. Grades are multiplied by luck^grade.
-const BAITS = ["Ragworm","Squid strip","Glow spinner"]
-const BAIT_PRICE = [40,150,400]
-const BAIT_LUCK = [1.35,1.75,2.3]
-const COOLERS = ["Pine cooler","Tin-lined cooler","Ice chest"]
-const COOLER_PRICE = [0,90,260]
-const COOLER_ROOM = [12,24,40]
-const BOATS = ["Marigold","Puffin","Kittiwake"]
-const BOAT_PRICE = [0,320,850]
-const BOAT_SPEED = [1.0,1.3,1.65]
-# Rods, bought in order: each widens the reel bar, and only the strongest hold the giants.
-const RODS = ["Grandad's rod","Greenheart rod","Split-cane rod","Brass deep-sea rod"]
-const ROD_KEYS = ["rod","rod_greenheart","rod_splitcane","rod_brass"]
-const ROD_PRICE = [0,200,900,2500]
-const ROD_WIDTH = [1.0,1.15,1.3,1.5]
-# The blank's colour, as the rod is drawn in your hands.
-const ROD_COLOR = ["69432c","3d5a3c","c99a52","b8892f"]
-# The giants (20, 21) bite any rod: on a light one their bar is a sliver, and each better rod widens it.
+# Where each fish lives: how often it bites in each kind of water (missing means hardly ever).
+const WATERS = [
+	{"harbour":1.5,"beach":1.0,"rocks":.6,"deep":.5,"creek":.6},
+	{"rocks":2.0,"cliffs":1.2,"harbour":.4},
+	{"harbour":1.0,"rocks":1.0,"creek":1.4,"beach":.6},
+	{"harbour":1.2,"beach":1.0,"deep":1.0,"cliffs":.8},
+	{"rocks":1.2,"beach":.8,"harbour":.6},
+	{"rocks":1.0,"cliffs":1.0,"cave":.8},
+	{"cave":1.6,"deep":.5,"cliffs":.4},
+	{"rocks":.5,"deep":.5,"cave":.5},
+	{"beach":2.0,"harbour":.6},
+	{"cave":2.0,"cliffs":1.0,"harbour":.5},
+	{"beach":.8,"deep":1.0,"cliffs":.6},
+	{"beach":1.0,"rocks":1.0,"harbour":.7},
+	{"harbour":.8,"rocks":.8},
+	{"harbour":1.5,"cliffs":1.0,"deep":.6},
+	{"deep":1.0,"cave":.6,"beach":.3},
+	{"rocks":.6,"cave":.6,"deep":.4},
+	{"rocks":1.6,"cave":.8,"harbour":.4},
+	{"deep":1.0},
+	{"deep":.55},
+	{"deep":.6},
+	{"deep":.3},
+	{"deep":.3},
+]
+# How common each one is, before where you fish and what's on the line.
+const BASE = [26,12,5,25,11,4,2,1, 4,3,5,10,2.5,9,2,1.5,2,.8,.35,.5, .4,.4]
+const HINTS = [
+	"Swims in shoals in the harbour. Likes anything shiny.",
+	"Hides among the rocks on the point. Try a fly or a soft crab.",
+	"Feeds where the creek meets the sea, most at night.",
+	"Common all round the island. A spinner or a fly does it.",
+	"Grazes round the rocks. Likes a soft crab.",
+	"Lurks deep by the rocks and cliffs. A heavy jig reaches it.",
+	"Glows in the dark of the sea cave at night.",
+	"A golden fish few have seen. Luck and a rocky shore.",
+	"Lies flat on the sand off the beach. A soft crab tempts it.",
+	"Lives in the sea cave. Comes out at night for a jig.",
+	"Prowls the sandy bottom and the deep. Try a jig.",
+	"Walks the sea bed off the beach and the point.",
+	"Stalks small fish in the harbour and by the rocks.",
+	"A harbour fish that likes the cliffs too. Jig or crab.",
+	"Waits on the bottom far out. Only a jig gets down to it.",
+	"Slips between the rocks and into the cave. Rare.",
+	"Hunts in the rock pools and the cave, most at night.",
+	"Out in open water, well away from the shore.",
+	"Far out in the deep. Very rare, and very strong.",
+	"Basks in open water far from land.",
+	"A giant of the open sea, by day.",
+	"Rises from the deep only at night.",
+]
 
-static func roll(at: Vector3, night: bool, school: int, bait := -1) -> int:
-	var weights := PackedFloat32Array([26,12,5,25,11,4,2,1, 4,3,5,10,2.5,9,2,1.5,2,.8,.35,.5, 0,0])
-	if night:
-		weights[6] *= 4
-		weights[2] *= 2
-		weights[9] *= 2.5
-		weights[16] *= 2
-	var out := Vector2(at.x,at.z).length()
-	# Open water away from the islands holds the big fish.
-	if out>31:
-		weights[5] *= 2
-		weights[7] *= 2.5
-		for i in [17,18,19]: weights[i] *= 2.5
-		weights[15] *= 1.5
-		# The giants live only far out: the tuna by day, the squid rising from the deep at night.
-		weights[20] = .15 if night else .6
-		weights[21] = .5 if night else 0.0
-	else:
-		for i in [17,18,19]: weights[i] *= .3
-	# The rocky mainland shore by the town.
-	if at.z<-40:
-		weights[11] *= 2
-		weights[13] *= 2
-		weights[9] *= 1.5
-	# The outer isles: the reef round Gull Rock holds reef fish; the weed beds by Chapel Isle hold dory and gurnard;
-	# at night the lighthouse beam over Lantern Point draws the night fish in.
-	var spot := Vector2(at.x,at.z)
-	if spot.distance_to(Vector2(-45,38))<16:
-		weights[5] *= 3
-		weights[1] *= 2
-		weights[4] *= 2
-		weights[16] *= 2.5
-		weights[6] *= 1.5
-	if spot.distance_to(Vector2(74,-14))<16:
-		weights[12] *= 2.5
-		weights[11] *= 1.8
-	if night and spot.distance_to(Vector2(25,-31.75))<18:
-		weights[9] *= 2
-		weights[2] *= 2
-		weights[6] *= 1.5
-	if school>=0: weights[school] *= 3
-	if bait>=0:
-		for i in weights.size(): weights[i] *= pow(BAIT_LUCK[bait],mini(RANK[i],3))
+# The lures: the first is Grandad's, the rest are sold at the lure shop. Each lure's type brings its own fish
+# (LIKES, by fish: missing means it hardly works), and its Grip widens the reel bar.
+const LURES = ["Grandad's spinner","Feather fly","Soft crab","Lead jig"]
+const LURE_KEYS = ["lure_spinner","lure_fly","lure_crab","lure_jig"]
+const LURE_PRICE = [0,30,80,160]
+const GRIP = [1.0,1.05,1.1,1.15]
+const LURE_NOTES = ["Brings sprat, mackerel and bass.","Brings mackerel, bream, wrasse and gurnard.","Brings wrasse, bream, rays, gurnard and octopus.","Sinks deep: conger, grouper, cod, catshark, monkfish and sharks."]
+const LIKES = [
+	{0:2.0,3:2.0,2:1.6,13:.6,12:.6,7:.8},
+	{3:1.8,0:1.2,4:1.6,1:1.6,11:1.4,2:.8,6:.8},
+	{1:1.6,4:1.6,8:2.0,11:1.6,16:2.0,12:1.2,13:1.0,15:1.0,7:1.0},
+	{9:2.0,5:2.0,13:1.6,10:1.8,14:2.0,15:1.2,17:2.0,18:2.0,19:1.6,20:2.0,21:2.0,6:1.2},
+]
+# Colours and finishes for the second slot: each adds Luck, which brings the rarer fish more often.
+const COLOURS = ["Plain","Silver","Red","Glow"]
+const COLOUR_PRICE = [0,25,70,180]
+const LUCK = [1.0,1.2,1.35,1.6]
+const COLOUR_TINT = ["c9c9c0","e6ecef","d8463c","acf4d5"]
+
+static func roll(waters: String, night: bool, lure: int, colour: int) -> int:
+	var weights := PackedFloat32Array()
+	weights.resize(COUNT)
+	var likes: Dictionary = LIKES[clampi(lure, 0, LIKES.size() - 1)]
+	var luck: float = LUCK[clampi(colour, 0, LUCK.size() - 1)]
+	for i in COUNT:
+		var w: float = BASE[i] * float(WATERS[i].get(waters, .04)) * float(likes.get(i, .3))
+		if night and i in [2, 6, 9, 16]: w *= 2.5
+		if i == 20 and night: w *= .2
+		if i == 21 and not night: w = 0.0
+		if i in [20, 21] and waters != "deep": w = 0.0
+		w *= pow(luck, mini(RANK[i], 3))
+		weights[i] = w
 	var total := 0.0
-	for value in weights: total+=value
-	var needle := randf()*total
+	for value in weights: total += value
+	var needle := randf() * total
 	for i in weights.size():
-		needle-=weights[i]
-		if needle<=0: return i
-	return weights.size()-1
+		needle -= weights[i]
+		if needle <= 0: return i
+	return 0
+
+# How big this one is next to a usual one: most are near 1, now and then a big one.
+static func size_roll() -> float:
+	var f := randf_range(.78, 1.18)
+	if randf() < .12: f = randf_range(1.2, 1.55)
+	return f
+
+static func weight_text(kg: float) -> String:
+	if kg < 1.0: return "%d g" % roundi(kg * 1000)
+	if kg < 20.0: return "%.1f kg" % kg
+	return "%d kg" % roundi(kg)

@@ -1,0 +1,408 @@
+extends SceneTree
+# The full playtest: renders fixed views of the home island and scripts the controls, as a player would:
+# walking and jumping, the hotbar (cooler, rod, map, backpack), the rig, casting and landing a fish into the cooler,
+# the journal, every shop and the shack, cleaning at the bench, selling, buying a boat (and its launch), boarding and
+# docking, and touch. Run through tools/playtest/run.sh. Prints only problems and a one-line summary per part.
+
+var game: Node
+var out := ""
+var saved := 0
+var shots := 0
+var checks := 0
+var passed := 0
+var mouse := Vector2(576, 360)
+var only: Array = []
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	out = args[0] if args.size() > 0 else "/tmp/island-play"
+	only = args.slice(1)
+	DirAccess.make_dir_recursive_absolute(out)
+	DirAccess.remove_absolute(OS.get_user_data_dir() + "/island.cfg")
+	game = load("res://Island.tscn").instantiate()
+	root.add_child(game)
+	run.call_deferred()
+
+func frames(n: int) -> void:
+	for i in n: await process_frame
+
+func wait(seconds: float) -> void:
+	await create_timer(seconds).timeout
+
+func shot(name: String) -> void:
+	shots += 1
+	if root.get_texture().get_image().save_png("%s/%s.png" % [out, name]) == OK: saved += 1
+	else: print("FAIL could not save ", name)
+
+func check(ok: bool, what: String) -> void:
+	checks += 1
+	if ok: passed += 1
+	else: print("FAIL controls: ", what)
+
+func send(event: InputEvent) -> void:
+	Input.parse_input_event(event)
+	await frames(3)
+
+func key(code: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = down
+		await send(e)
+
+func button(index: MouseButton, down: bool, at := Vector2(576, 360)) -> void:
+	mouse = at
+	var e := InputEventMouseButton.new()
+	e.button_index = index
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	e.button_mask = (MOUSE_BUTTON_MASK_LEFT if index == MOUSE_BUTTON_LEFT else MOUSE_BUTTON_MASK_RIGHT) if down else 0
+	await send(e)
+
+func click(at := Vector2(576, 360)) -> void:
+	await button(MOUSE_BUTTON_LEFT, true, at)
+	await button(MOUSE_BUTTON_LEFT, false, at)
+
+func screen(at: Vector3) -> Vector2:
+	return game.camera.unproject_position(at)
+
+func place(spot: Vector3, facing: float, yaw := 0.0, pitch := -.05) -> void:
+	if not game.walking: game.set_walking(true, spot)
+	game.walker.position = Vector3(spot.x, game.Map.ground(spot.x, spot.z), spot.z)
+	game.walker.rotation.y = facing
+	game.view_yaw = yaw
+	game.view_pitch = pitch
+	game.frame = game.walker.position
+	game.update_camera(1.0)
+	await frames(4)
+
+func hold_key(action: String, seconds: float) -> void:
+	Input.action_press(action)
+	await wait(seconds)
+	Input.action_release(action)
+	await frames(2)
+
+func run() -> void:
+	await frames(5)
+	await key(KEY_ENTER)
+	check(not game.hud.title_open, "Play should close the title")
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch"]:
+		if only.size() > 0 and not only.has(part): continue
+		await call(part)
+	print("play: %d/%d checks passed, %d/%d pictures saved to %s" % [passed, checks, saved, shots, out])
+	quit()
+
+# ---------------------------------------------------------------- fixed views
+func views() -> void:
+	# name, clock minutes, where you stand, facing, camera yaw, pitch, zoom
+	var list := [
+		["start", 540.0, game.Map.spot("start"), PI, 0.0, -.05, 1.0],
+		["wharf_dusk", 1050.0, game.Map.spot("start") + Vector3(-12, 0, 2), PI * .5, -PI * .5, -.1, 1.3],
+		["wharf_night", 1350.0, game.Map.spot("start") + Vector3(8, 0, 2), PI, 0.0, -.1, 1.3],
+		["jetty", 600.0, game.Map.spot("jetty_board"), 0.0, PI, -.1, 1.3],
+		["beach", 600.0, game.Map.spot("beach"), -PI * .5, PI * .5 + .7, -.12, 1.0],
+		["lookout", 700.0, game.Map.spot("lookout"), PI * .5, -PI * .5, -.2, 1.2],
+		["woods", 620.0, game.Map.spot("bridge_0"), PI, 0.0, -.05, 1.0],
+		["slipway", 600.0, game.Map.spot("slip_top"), 0.0, PI, -.15, 1.3],
+	]
+	for v in list:
+		game.day_minutes = v[1]
+		game.ui_tick = 0
+		await place(v[2], v[3], v[4], v[5])
+		game.camera_distance = v[6]
+		await frames(30)
+		await shot(v[0])
+	game.camera_distance = 1.0
+	# Afloat: into the sea cave and round the rocky point.
+	for v in [["cave", 640.0, "cave_mouth", 0.0], ["point", 660.0, "point", PI * .5]]:
+		game.day_minutes = v[1]
+		game.ui_tick = 0
+		var at: Vector3 = game.Map.spot(v[2])
+		game.set_walking(false, game.walker.position)
+		game.boat.position = Vector3(at.x, 0, at.z)
+		game.boat.rotation.y = v[3]
+		game.view_yaw = v[3] - PI * .5
+		game.frame = game.boat.position
+		await frames(30)
+		await shot(v[0])
+	game.set_walking(true, game.Map.spot("start"))
+	game.boat.position = game.Map.spot("boat_berth")
+	game.boat.rotation.y = PI / 2
+	game.day_minutes = 600.0
+
+# ---------------------------------------------------------------- walking and jumping
+func walking() -> void:
+	await place(game.Map.spot("start"), PI, 0.0)
+	var from: Vector3 = game.walker.position
+	await hold_key("ui_up", 1.0)
+	check(game.walker.position.distance_to(from) > .8, "holding forward should walk (moved %.2f)" % game.walker.position.distance_to(from))
+	await place(game.Map.spot("start"), PI, 0.0)
+	Engine.time_scale = .15
+	await key(KEY_SPACE)
+	var up: bool = game.airborne
+	await frames(3)
+	await shot("jump")
+	Engine.time_scale = 1.0
+	check(up, "Space on foot should jump")
+	await wait(1.2)
+	check(not game.airborne, "a jump should come back down")
+	# Off the wharf and into the sea is not allowed.
+	await place(game.Map.spot("start") + Vector3(0, 0, 4.5), 0.0, PI)
+	await hold_key("ui_up", 2.0)
+	check(game.walker.position.y > 1.0, "you shouldn't walk off the wharf into the sea")
+
+# ---------------------------------------------------------------- hotbar and panels
+func hotbar() -> void:
+	await place(game.Map.spot("start"), PI)
+	await key(KEY_1)
+	check(game.active_slot == game.Slot.COOLER and game.carried_cooler.visible and not game.rod.visible, "slot 1 should carry the cooler")
+	await frames(10)
+	await shot("carry_cooler")
+	await key(KEY_2)
+	check(game.active_slot == game.Slot.ROD and game.rod.visible and not game.carried_cooler.visible, "slot 2 should take the rod out")
+	await key(KEY_3)
+	check(game.hud.panel == "map", "slot 3 should open the map")
+	await frames(5)
+	await shot("map")
+	await key(KEY_3)
+	check(game.hud.panel == "", "slot 3 again should close the map")
+	await click(game.hud.slot_rect(3).get_center())
+	check(game.hud.panel == "backpack", "clicking the bag should open the backpack")
+	await frames(5)
+	await shot("backpack")
+	# The charm slot is there but locked at the start.
+	check(game.charm == -1, "no charm at the start")
+	var journal := find_hit("journal")
+	check(journal != Rect2(), "the backpack should have a journal button")
+	await click(journal.get_center())
+	check(game.hud.panel == "journal", "the journal button should open the journal")
+	await frames(10)
+	await shot("journal")
+	await key(KEY_ESCAPE)
+	check(game.hud.panel == "", "Esc should close the journal")
+	# The cooler can't be opened: clicking its slot only takes it in hand.
+	await click(game.hud.slot_rect(0).get_center())
+	check(game.hud.panel == "" and game.active_slot == game.Slot.COOLER, "the cooler slot shouldn't open anything")
+	await key(KEY_2)
+
+func find_hit(what: String) -> Rect2:
+	for hit in game.hud.hits:
+		if hit[1] == what: return hit[0]
+	return Rect2()
+
+# ---------------------------------------------------------------- fishing
+func fishing() -> void:
+	game.day_minutes = 600.0
+	var end: Vector3 = game.Map.spot("jetty_board") + Vector3(-.4, 0, 3.0)
+	await place(end, 0.0, PI, -.12)
+	await key(KEY_2)
+	var load_before: int = game.cooler_load()
+	Engine.time_scale = .2
+	await click(screen(end + Vector3(-4.5, -1.8, 2.0)))
+	check(game.phase == game.Phase.CAST, "a click on the water should cast")
+	await frames(4)
+	await shot("casting")
+	Engine.time_scale = 1.0
+	await wait(1.0)
+	check(game.phase == game.Phase.WAIT, "the float should settle")
+	await frames(4)
+	await shot("float")
+	if game.phase == game.Phase.WAIT: game.timer = 0.0
+	await frames(4)
+	check(game.phase == game.Phase.BITE, "a fish should bite")
+	await click()
+	check(game.phase == game.Phase.REEL and game.reel.active, "a click on a bite should start the reel")
+	var grip_band: float = game.reel.half_width
+	await frames(20)
+	await shot("reel")
+	for i in 3:
+		game.reel.progress = 1.0
+		game.reel.arc_angle = game.reel.fish_angle
+		game.reel.missed = 0.0
+		await process_frame
+	check(game.phase == game.Phase.LANDED, "a full reel should land the fish")
+	await wait(.5)
+	await shot("landed")
+	await wait(2.0)
+	check(game.phase == game.Phase.SAIL, "the landed fish should go into the cooler")
+	check(game.cooler_load() == load_before + 1, "the catch should be in the cooler")
+	check(game.counts.reduce(func(a, b): return a + b, 0) >= 1, "the catch should be in the journal")
+	# A better lure widens the green band.
+	game.lures_owned[3] = true
+	game.lure = 3
+	game.reel.begin(game.target, 0, game.Catalog.FIGHT[game.target], game.grip() / pow(game.target_size, .8))
+	check(game.reel.half_width > grip_band, "the lead jig's Grip should widen the band")
+	game.reel.active = false
+	game.lure = 0
+	game.lures_owned[3] = false
+	# Many more casts, sped up, to see what comes from each water.
+	var seen := {}
+	for w in ["harbour", "beach", "rocks", "cliffs", "cave", "creek", "deep"]:
+		for i in 60: seen[game.Catalog.roll(w, false, 0, 0)] = true
+	check(seen.size() >= 6, "the plain spinner should find several kinds round the island (%d)" % seen.size())
+	await key(KEY_4)
+	await frames(4)
+	await shot("backpack_fish")
+	await key(KEY_ESCAPE)
+
+# ---------------------------------------------------------------- shops
+func enter_shop(name: String) -> bool:
+	var door: Vector3 = game.Map.spot(name + "_door")
+	await place(door, PI, 0.0)
+	var act: Array = game.e_action()
+	check(not act.is_empty() and act[1] == "enter:" + name, "E by the %s door should go in (got %s)" % [name, act])
+	await key(KEY_E)
+	await wait(1.3)
+	check(game.inside == name and not game.through_door, "you should be inside the %s" % name)
+	return game.inside == name
+
+func leave() -> void:
+	var name: String = game.inside
+	if name == "shack":
+		game.walker.position = game.Cabin.ORIGIN + game.Cabin.ENTRY + Vector3(0, 0, .1)
+	else:
+		var room: Node3D = game.shops[name]
+		game.walker.position = room.origin + room.entry
+	await frames(3)
+	var act: Array = game.e_action()
+	check(not act.is_empty() and act[1] == "leave", "E by the door inside the %s should leave" % name)
+	await key(KEY_E)
+	await wait(1.3)
+	check(game.inside == "" and not game.through_door, "you should be back outside the %s" % name)
+
+func click_item(id: String) -> void:
+	var room: Node3D = game.shops[game.inside]
+	var i: int = room.ids.find(id)
+	await click(screen(room.items[i].global_position + Vector3(0, .05, 0)))
+	check(game.card_item == id, "clicking %s should open its card (got '%s')" % [id, game.card_item])
+
+func shops() -> void:
+	game.money = 400
+	if await enter_shop("lures"):
+		await frames(20)
+		await shot("shop_lures")
+		await click_item("lure:1")
+		await frames(4)
+		await shot("shop_lures_card")
+		await click(game.hud.card_button.get_center())
+		check(game.lures_owned[1] and game.lure == 1, "buying the feather fly should put it on your line")
+		await key(KEY_E)
+		check(game.card_item == "", "E should close the card")
+		await click_item("colour:1")
+		await click(game.hud.card_button.get_center())
+		check(game.colours_owned[1] and game.colour == 1, "buying silver paint should paint the lure")
+		await key(KEY_E)
+		await leave()
+	for name in ["pets", "clothes"]:
+		if await enter_shop(name):
+			await frames(20)
+			await shot("shop_" + name)
+			var room: Node3D = game.shops[name]
+			await click_item(room.ids[0])
+			await frames(3)
+			await shot("shop_%s_card" % name)
+			await key(KEY_E)
+			await leave()
+	if await enter_shop("boats"):
+		await frames(20)
+		await shot("shop_boats")
+		await leave()
+	# The backpack switches lures you own.
+	await key(KEY_4)
+	await click(find_hit("lure:0").get_center())
+	check(game.lure == 0, "clicking the spinner in the backpack should put it on")
+	await click(find_hit("lure:1").get_center())
+	check(game.lure == 1, "clicking the fly in the backpack should put it on")
+	await frames(3)
+	await shot("backpack_rig")
+	await key(KEY_ESCAPE)
+
+func shack() -> void:
+	if await enter_shop("shack"):
+		await frames(15)
+		await shot("shack")
+		game.walker.position = game.Cabin.ORIGIN + Vector3(-.9, .04, .9)
+		await frames(3)
+		var act: Array = game.e_action()
+		check(not act.is_empty() and act[1] == "sleep", "E by the bed should sleep")
+		await leave()
+
+# ---------------------------------------------------------------- the fish house
+func bench() -> void:
+	game.hold[0] += 1
+	game.hold[3] += 2
+	await place(game.Map.spot("bench"), PI)
+	var act: Array = game.e_action()
+	check(not act.is_empty() and act[1] == "bench", "E at the bench should clean fish")
+	await key(KEY_E)
+	await frames(10)
+	check(game.cleaning.active, "the bench should open")
+	await frames(20)
+	await shot("bench")
+	game.cleaning.lay(3, false)
+	game.cleaning.stage = game.cleaning.Stage.SCALE
+	await frames(10)
+	await shot("bench_fish")
+	await key(KEY_E)
+	await frames(10)
+	check(not game.cleaning.active, "E should finish at the bench")
+	await place(game.Map.spot("buyer_front"), PI)
+	act = game.e_action()
+	check(not act.is_empty() and act[1] == "buyer", "E at the counter should sell")
+	await key(KEY_E)
+	await frames(4)
+	await shot("buyer")
+	var before: int = game.money
+	await click(game.hud.card_button.get_center())
+	check(game.money > before and game.cooler_load() == 0, "Sell all should empty the cooler for coins")
+
+# ---------------------------------------------------------------- boats
+func boat() -> void:
+	game.money = 1000
+	if await enter_shop("boats"):
+		await click_item("boat:1")
+		await click(game.hud.card_button.get_center())
+		check(game.launching, "buying a boat should start the launch")
+		await wait(2.0)
+		await shot("launch_tow")
+		await wait(3.0)
+		await shot("launch_float")
+		var t := 0.0
+		while game.launching and t < 20.0:
+			await wait(.5)
+			t += .5
+		check(not game.launching and game.boats_owned[1] and game.boat_kind == 1, "the launch should finish with the new boat")
+		check(not game.walking, "you should be aboard your new boat")
+		await frames(10)
+		await shot("new_boat")
+	# Sail a little and come back to the jetty.
+	if game.walking:
+		await place(game.Map.spot("jetty_board"), 0.0, PI)
+		game.boat.position = game.Map.spot("boat_berth")
+		await key(KEY_E)
+	check(not game.walking, "E at the jetty should board")
+	var from: Vector3 = game.boat.position
+	await hold_key("ui_up", 1.5)
+	check(game.boat.position.distance_to(from) > 1.0, "forward should sail")
+	await frames(10)
+	await shot("sailing")
+	game.boat.position = game.Map.spot("boat_berth") + Vector3(0, 0, 2)
+	await frames(3)
+	await key(KEY_E)
+	check(game.walking, "E by the berth should dock")
+
+# ---------------------------------------------------------------- touch
+func touch() -> void:
+	await place(game.Map.spot("start"), PI)
+	var t := InputEventScreenTouch.new()
+	t.index = 0
+	t.position = Vector2(900, 200)
+	t.pressed = true
+	await send(t)
+	t.pressed = false
+	await send(t)
+	check(game.touch.shown and game.hud.touch_mode, "a touch should show the touch controls")
+	await frames(5)
+	await shot("touch")

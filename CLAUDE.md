@@ -7,19 +7,23 @@ Follow its rules. Save anything meaningful I say about quality there, as its CLA
 rebuild galaxy.html, and push.
 
 ## Playtest
-`tools/playtest/run.sh [out_dir]` renders fixed views (day, dusk, night, low and high camera, islands,
-journal, cabin, the pier ramps, the cooler on the skiff and ashore, open and closed) to PNGs, scripts the controls
-(right-drag look, rod, casting, fish clicked and dragged into the cooler, the cooler opened and fish taken out, eating),
-checks that nothing stands on the walkways, and plays Brindlemouth (the mainland town: jetty, tackle shop baits
-and coolers, boatyard, and scaling and filleting a fish at the fish house bench), and prints only problems plus PASS or FAIL.
-`tools/playtest/quick.gd` renders just the town and the bench, for a fast look.
-Models are built in code: `tools/model_bay.py` (first harbor), `tools/sea_life.py` (newer fish), `tools/town_bay.py`
-(the Italian-style town, its terraces and church, booths and the tackle shop door), `tools/isles.py` (Gull Rock, Chapel Isle, the Pine Key camp, Lantern Point's bench), `tools/townsfolk.py` (people in the square), `tools/tackle_shop.py`
-(the tackle shop's room and bait displays), `tools/fleet.py` (boats, coolers, knife), `tools/town_clearing.py` (clears hills behind the town);
-then `tools/item_portraits.py` for the hotbar pictures, and `tools/cooler_portraits.gd` (run in Godot under xvfb) for the coolers'.
-`tools/playtest/look.gd` renders town views and walks into the tackle shop, for a quick look.
-`tools/playtest/aerial.gd OUT [hour] [views]` renders free-camera stills (town, quay ends, isles, night bay); `door.gd` close-ups of the shop door; `gait.gd` the walk cycle from the side.
-`tools/playtest/board.gd OUT [ids]` lays catches on the fish house board (whole, then half scraped), for a look.
+`tools/playtest/run.sh [out_dir] [parts...]` plays the home island on a virtual screen (tools/playtest/play.gd): fixed views
+(wharf by day, dusk and night, jetty, beach, lookout, woods, slipway, sea cave and rocky point by boat), then scripted controls:
+walking and jumping, the hotbar (cooler, rod, map, backpack), casting, a bite, the reel and the fish going into the cooler,
+the journal, every shop (buying a lure and a paint, the pet and clothes cards), the shack, the fish house bench and selling,
+buying a boat and its tow-truck launch, boarding, sailing and docking, and touch. It prints only problems plus PASS or FAIL.
+Parts: views walking hotbar fishing shops shack bench boat touch (default all; the full run takes about 4 minutes).
+`tools/playtest/island_views.gd OUT [hour] [views]` renders free-camera stills of the island alone, for a quick look at models.
+
+Code: `main.gd` (the game: walking, boat, doors, shops, fishing, saving), `world.gd` (island, sea, light, doors, signs, folk),
+`island_map.gd` (ground, decks, water, casting), `hud.gd` (hotbar, reel, map/backpack/journal panels, shop card),
+`shop_room.gd` (walk-in shops), `cabin.gd` (the shack inside), `cleaning.gd` (the bench), `touch.gd`, `fish_catalog.gd`
+(fish, lures with Grip, colours with Luck), `circle_reel.gd` (the reeling minigame: keep it unchanged).
+Models are built in code: `tools/home_island.py` (the home island, its buildings, `home_island_map.json` for walking),
+`tools/island_shops.py` (boat, pet and clothes shop rooms, lures, paint jars, pets, clothes, the truck and trailer),
+`tools/tackle_shop.py` (the lure shop's room), `tools/sea_life.py` (newer fish), `tools/fleet.py` (boats, coolers, knife),
+`tools/townsfolk.py` (people); `tools/model_bay.py` holds the shared Model class (don't run it: it rewrites many glbs).
+Then `tools/item_portraits.py` for fish pictures. The old Brindlemouth town and isles are in git history before the island restart.
 It needs Godot 4.7 (set `GODOT`) and xvfb. After changing a model, run `godot --headless --path . --import` first:
 the playtest runs the game directly and would otherwise use the old import.
 

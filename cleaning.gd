@@ -1,15 +1,16 @@
 extends Node3D
-# The fish house bench in Brindlemouth: pick a fish from your cooler, scrape its scales off with the knife,
+# The fish house bench on the wharf: pick a fish from your cooler, scrape its scales off with the knife,
 # then cut it into portions along the dotted white lines. Scaled and filleted fish sell for more.
 
 const Catalog=preload("res://fish_catalog.gd")
-const Harbor=preload("res://harbor.gd")
 const SCRAPE=preload("res://assets/audio/scrape.wav")
 const SLICE=preload("res://assets/audio/slice.wav")
 const FLICK=preload("res://assets/audio/flick.wav")
 const CHIME=preload("res://assets/audio/land.wav")
 enum Stage { PICK, SCALE, CUT, DONE }
-const BOARD:=Vector3(59.0,2.745,-70.4)
+# Where the board on the fish house bench lies; the game sets it from the island map.
+var BOARD:=Vector3(0,2.77,0)
+var floor_height:=1.75
 const MASK_W:=192
 const MASK_H:=72
 # Portions done at 85% of the scales, and a cut once the knife has run along most of its line: room for error.
@@ -84,7 +85,6 @@ var last_hit:=Vector3.INF
 
 func _ready() -> void:
 	add_child(holder)
-	holder.position=BOARD
 	knife=preload("res://assets/knife.glb").instantiate()
 	add_child(knife)
 	knife.hide()
@@ -142,8 +142,11 @@ func _ready() -> void:
 	overlay.draw.connect(draw_overlay)
 	hide()
 
-func setup(owner_game: Node, canvas: CanvasLayer) -> void:
+func setup(owner_game: Node, canvas: CanvasLayer, board: Vector3, floor_y: float) -> void:
 	game=owner_game
+	BOARD=board
+	floor_height=floor_y
+	holder.position=BOARD
 	canvas.add_child(overlay)
 	for part in knife.find_children("*","MeshInstance3D",true,false): part.material_override=game.mat_cache["boat_paint"]
 
@@ -457,7 +460,7 @@ func fly(dt: float) -> void:
 		var p:=fly_pos[k]+v*dt
 		# The board catches them, or the cobbles if they skitter off its edge.
 		var on_board:=absf(p.x-BOARD.x)<.85 and absf(p.z-BOARD.z)<.31
-		var floor_y:=BOARD.y+.004 if on_board else Harbor.TOWN_DOCK.y+.01
+		var floor_y:=BOARD.y+.004 if on_board else floor_height+.08
 		if p.y<floor_y:
 			p.y=floor_y
 			v=Vector3(v.x*.45,-v.y*.25,v.z*.45)

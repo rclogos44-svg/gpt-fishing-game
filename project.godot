@@ -1,7 +1,7 @@
 config_version=5
 [application]
 config/name="Bellwater Cove"
-run/main_scene="res://Cove.tscn"
+run/main_scene="res://Island.tscn"
 [display]
 window/size/viewport_width=1152
 window/size/viewport_height=720
