@@ -40,6 +40,7 @@ var e_label := ""
 var toast := ""
 var card := {}
 var card_button := Rect2()
+var card_button2 := Rect2()
 
 # "" or "map", "backpack", "journal".
 var panel := ""
@@ -92,7 +93,8 @@ func button(rect: Rect2, label: String, what: String, on := true) -> void:
 # A small picture of each lure, drawn in its colour.
 func lure_icon(k: int, at: Vector2, s: float, tint: Color) -> void:
 	var dark := Color("#3b3b36")
-	match k:
+	# The favour lures share the shop lures' shapes: spoon like the spinner, fly, jig, and the brass diver's long jig.
+	match [0, 1, 2, 3, 0, 1, 3, 3][k]:
 		0:
 			draw_line(at + Vector2(-14, 0) * s, at + Vector2(12, 0) * s, dark, 1.5 * s, true)
 			draw_set_transform(at + Vector2(-2, 0) * s, -.5, Vector2(1, .5))
@@ -121,7 +123,15 @@ func lure_icon(k: int, at: Vector2, s: float, tint: Color) -> void:
 				draw_line(at + Vector2(3, 0) * s, at + Vector2(-16, -6 + i * 3) * s, tint, 2 * s, true)
 
 func lure_tint(k: int) -> Color:
-	return [Color("#c8ccd0"), Color("#e7d28f"), Color("#d27b4f"), Color("#e58a3a")][k]
+	return [Color("#c8ccd0"), Color("#e7d28f"), Color("#d27b4f"), Color("#e58a3a"), Color("#f1ece0"), Color("#9fe6c8"), Color("#c77a3f"), Color("#d9b04f")][k]
+
+# A four-leaf clover, for the charm.
+func clover(at: Vector2, s: float) -> void:
+	for i in 4:
+		var u := Vector2.from_angle(i * PI / 2 + PI / 4)
+		draw_circle(at + u * 7 * s, 6.5 * s, Color("#5f9a4a"), true, -1, true)
+	draw_line(at, at + Vector2(5, 12) * s, Color("#4c7a3a"), 2 * s, true)
+	draw_circle(at, 2.5 * s, Color("#7fb860"), true, -1, true)
 
 # ---------------------------------------------------------------- the frame
 func play_button() -> Rect2:
@@ -166,6 +176,15 @@ func draw_clock() -> void:
 	fish_stamp(j.position + Vector2(27, 23), .72, GOLD)
 	ink("%d / %d" % [caught_kinds(), Catalog.COUNT], j.position + Vector2(46, 29), 16, PAPER)
 	if not touch_mode: ink("J", j.position + Vector2(5, 13), 11, GOLD)
+	# Your level, with a thin bar to the next one.
+	var lv := Rect2(20, 88, 151, 26)
+	box(lv, NAVY, 8)
+	ink("Level %d" % game.level(), lv.position + Vector2(12, 18), 14, GOLD)
+	var goal: int = game.next_level_xp()
+	var from: int = game.LEVEL_XP[game.level() - 1]
+	var fill := 1.0 if goal < 0 else clampf(float(game.xp - from) / float(goal - from), 0, 1)
+	box(Rect2(lv.position + Vector2(72, 10), Vector2(68, 6)), Color("#2d5355"), 3)
+	if fill > 0: box(Rect2(lv.position + Vector2(72, 10), Vector2(68 * fill, 6)), GOLD, 3)
 
 func journal_rect() -> Rect2:
 	return Rect2(size.x - 118, 20, 98, 45)
@@ -275,10 +294,17 @@ func draw_card() -> void:
 	for i in lines.size():
 		ink(lines[i], r.position + Vector2(22, 72 + i * 24), 16 if i > 0 else 18, INK)
 	card_button = Rect2()
+	card_button2 = Rect2()
 	if card.button != "":
-		card_button = Rect2(r.position + Vector2(20, r.size.y - 82), Vector2(r.size.x - 40, 40))
+		var wide := r.size.x - 40
+		if card.get("button2", "") != "":
+			card_button2 = Rect2(r.position + Vector2(20 + wide * .62 + 6, r.size.y - 82), Vector2(wide * .38 - 6, 40))
+			box(card_button2, Color("#6f7f74"), 8)
+			centered(card.button2, card_button2.get_center(), card_button2.get_center().y + 6, 15, PAPER, sans)
+			wide = wide * .62
+		card_button = Rect2(r.position + Vector2(20, r.size.y - 82), Vector2(wide, 40))
 		box(card_button, INK, 8)
-		centered(card.button, card_button.get_center(), card_button.get_center().y + 6, 17, PAPER, sans)
+		centered(card.button, card_button.get_center(), card_button.get_center().y + 6, 17 if card_button2.size.x == 0 else 15, PAPER, sans)
 	else:
 		ink(card.owned, r.position + Vector2(22, r.size.y - 56), 17, INK)
 	ink(card.note, r.position + Vector2(22, r.size.y - 18), 14, INK)
@@ -350,8 +376,10 @@ func fish_in_cooler() -> Array:
 
 func draw_backpack() -> void:
 	var w := 720.0
-	var h := 470.0
+	var h := 520.0
 	var origin := sheet(w, h, "Backpack")
+	var goal: int = game.next_level_xp()
+	ink("Level %d   ·   %d%s xp" % [game.level(), game.xp, (" / %d" % goal) if goal > 0 else ""], origin + Vector2(190, 40), 15, MUTED)
 	# Left: the cooler's fish.
 	ink("Cooler  %d / %d" % [load, Catalog.COOLER_ROOM], origin + Vector2(24, 84), 18, INK)
 	var fish := fish_in_cooler()
@@ -367,7 +395,28 @@ func draw_backpack() -> void:
 		if f[4] > 0: sub += "  fillet"
 		elif f[3] > 0: sub += "  scaled"
 		draw_string(sans, r.position + Vector2(0, 66), sub, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, MUTED)
-	wrap_text("Sell at the fish house. Scale and fillet at its bench first for more coins.", origin + Vector2(24, h - 38), 300, 13)
+	# Dishes you've cooked, and the favours you've been asked.
+	var y := 98.0 + maxf(1.0, ceilf(fish.size() / 4.0)) * 74.0 + 14.0
+	ink("Dishes  %d / %d" % [game.dishes.size(), game.DISH_ROOM], origin + Vector2(24, y), 16, INK)
+	if game.dishes.is_empty(): ink("Cook fish on the stove in your shack.", origin + Vector2(24, y + 20), 13, MUTED)
+	else:
+		var names: Array = game.dishes.map(func(d): return Catalog.dish_name(d))
+		wrap_text(", ".join(names.slice(0, 4)) + (" and %d more" % (names.size() - 4) if names.size() > 4 else ""), origin + Vector2(24, y + 20), 300, 13)
+	y += 64.0
+	ink("Favours", origin + Vector2(24, y), 16, INK)
+	var shown := 0
+	for i in game.FOLK.size():
+		var f: Dictionary = game.FOLK[i]
+		var state: int = game.favours[i]
+		var text := ""
+		if game.level() < f.level: continue
+		if state == 0: text = "%s is hungry: bring a dish." % f.name
+		elif state == 1: text = "%s wants a %s." % [f.name, Catalog.NAMES[f.wants].to_lower()]
+		else: continue
+		ink(text, origin + Vector2(24, y + 20 + shown * 18), 13, INK if state == 1 else MUTED)
+		shown += 1
+		if shown >= 3: break
+	if shown == 0: ink("Level up to meet someone new.", origin + Vector2(24, y + 20), 13, MUTED)
 	draw_line(origin + Vector2(345, 66), origin + Vector2(345, h - 40), LINE, 1)
 	# Right: the rig, then what you own.
 	var right := origin + Vector2(365, 60)
@@ -386,29 +435,34 @@ func draw_backpack() -> void:
 				draw_arc(r.get_center() + Vector2(0, -4), 15, 0, TAU, 32, INK, 1, true)
 				draw_string(sans, r.position + Vector2(0, 84), Catalog.COLOURS[game.colour], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
 			2:
-				draw_arc(r.get_center() + Vector2(0, -2), 9, PI, TAU, 16, MUTED, 3, true)
-				box(Rect2(r.get_center() + Vector2(-12, -2), Vector2(24, 18)), MUTED, 4)
-				draw_string(sans, r.position + Vector2(0, 84), "Higher levels", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, MUTED)
-	ink("Grip ×%.2f      Luck ×%.2f" % [Catalog.GRIP[game.lure], Catalog.LUCK[game.colour]], right + Vector2(0, 152), 16, INK)
+				if game.charm >= 0:
+					clover(r.get_center() + Vector2(0, -6), 1.0)
+					draw_string(sans, r.position + Vector2(0, 84), Catalog.CHARMS[game.charm].replace("Four-leaf ", ""), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
+				else:
+					draw_arc(r.get_center() + Vector2(0, -2), 9, PI, TAU, 16, MUTED, 3, true)
+					box(Rect2(r.get_center() + Vector2(-12, -2), Vector2(24, 18)), MUTED, 4)
+					draw_string(sans, r.position + Vector2(0, 84), "Level %d" % Catalog.CHARM_LEVEL, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, MUTED)
+		if s == 2 and game.charms_owned[0]: hits.append([r, "charm"])
+	ink("Grip ×%.2f      Luck ×%.2f" % [Catalog.GRIP[game.lure], game.luck()], right + Vector2(0, 152), 16, INK)
 	ink("Grip widens the reel's green band. Luck brings rarer fish.", right + Vector2(0, 172), 12, MUTED)
 	ink("Lures", right + Vector2(0, 200), 14, INK)
-	for k in 4:
-		var r := Rect2(right + Vector2(k * 82, 208), Vector2(76, 50))
+	for k in Catalog.LURES.size():
+		var r := Rect2(right + Vector2((k % 4) * 82, 208 + (k / 4) * 50), Vector2(76, 46))
 		var owned: bool = game.lures_owned[k]
 		box(r, GOLD if game.lure == k else (Color("#e9dcbb") if owned else Color("#ddd4bd")), 7)
-		lure_icon(k, r.get_center() + Vector2(0, -6), .9, lure_tint(k) if owned else Color("#a9a99c"))
-		draw_string(sans, r.position + Vector2(0, 45), ("Grip ×%.2f" % Catalog.GRIP[k]) if owned else "Lure shop", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, INK if owned else MUTED)
+		lure_icon(k, r.get_center() + Vector2(0, -6), .85, lure_tint(k) if owned else Color("#a9a99c"))
+		draw_string(sans, r.position + Vector2(0, 42), ("Grip ×%.2f" % Catalog.GRIP[k]) if owned else ("Lure shop" if k < Catalog.SHOP_LURES else "A favour"), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, INK if owned else MUTED)
 		if owned: hits.append([r, "lure:%d" % k])
-	ink("Colours", right + Vector2(0, 282), 14, INK)
+	ink("Colours", right + Vector2(0, 330), 14, INK)
 	for k in 4:
-		var r := Rect2(right + Vector2(k * 82, 290), Vector2(76, 50))
+		var r := Rect2(right + Vector2(k * 82, 338), Vector2(76, 50))
 		var owned: bool = game.colours_owned[k]
 		box(r, GOLD if game.colour == k else (Color("#e9dcbb") if owned else Color("#ddd4bd")), 7)
 		draw_circle(r.get_center() + Vector2(0, -6), 10, Color(Catalog.COLOUR_TINT[k]) if owned else Color("#c2c0b4"), true, -1, true)
 		draw_arc(r.get_center() + Vector2(0, -6), 10, 0, TAU, 24, INK, 1, true)
 		draw_string(sans, r.position + Vector2(0, 45), (Catalog.COLOURS[k] + " ×%.2f" % Catalog.LUCK[k]) if owned else "Lure shop", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, INK if owned else MUTED)
 		if owned: hits.append([r, "colour:%d" % k])
-	button(Rect2(right + Vector2(0, 360), Vector2(320, 40)), "Fish journal  ·  %d / %d" % [caught_kinds(), Catalog.COUNT], "journal")
+	button(Rect2(right + Vector2(0, 404), Vector2(320, 40)), "Fish journal  ·  %d / %d" % [caught_kinds(), Catalog.COUNT], "journal")
 
 func draw_journal() -> void:
 	var w := 860.0
@@ -462,6 +516,9 @@ func click(pos: Vector2) -> bool:
 		elif what.begins_with("fish:"): selected = int(what.substr(5))
 		elif what.begins_with("lure:"):
 			game.lure = int(what.substr(5))
+			game.save_game()
+		elif what == "charm":
+			game.charm = -1 if game.charm == 0 else 0
 			game.save_game()
 		elif what.begins_with("colour:"):
 			game.colour = int(what.substr(7))

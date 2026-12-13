@@ -95,30 +95,44 @@ const HINTS = [
 	"The pond's big hunter. A heavy jig, and luck.",
 ]
 
-# The lures: the first is Grandad's, the rest are sold at the lure shop. Each lure's type brings its own fish
+# The lures: the first is Grandad's, the next three are sold at the lure shop, and the last four are never sold:
+# islanders give them for favours, once you're a high enough level. Each lure's type brings its own fish
 # (LIKES, by fish: missing means it hardly works), and its Grip widens the reel bar.
-const LURES = ["Grandad's spinner","Feather fly","Soft crab","Lead jig"]
-const LURE_KEYS = ["lure_spinner","lure_fly","lure_crab","lure_jig"]
-const LURE_PRICE = [0,30,80,160]
-const GRIP = [1.0,1.05,1.1,1.15]
-const LURE_NOTES = ["Brings sprat, mackerel and bass; minnow and perch in fresh water.","Brings mackerel, bream, wrasse and gurnard; trout and orfe in fresh water.","Brings wrasse, bream, rays, gurnard and octopus; carp in the pond.","Sinks deep: conger, grouper, cod, catshark, monkfish, sharks; pike in the pond."]
+const LURES = ["Grandad's spinner","Feather fly","Soft crab","Lead jig","Pearl spoon","Glimmer fly","Copper jig","Brass diver"]
+const LURE_KEYS = ["lure_spinner","lure_fly","lure_crab","lure_jig","lure_pearl","lure_glimmer","lure_copper","lure_brass"]
+# -1: not sold, only given for a favour.
+const LURE_PRICE = [0,30,80,160,-1,-1,-1,-1]
+const SHOP_LURES := 4
+const GRIP = [1.0,1.05,1.1,1.15,1.22,1.28,1.34,1.42]
+const LURE_NOTES = ["Brings sprat, mackerel and bass; minnow and perch in fresh water.","Brings mackerel, bream, wrasse and gurnard; trout and orfe in fresh water.","Brings wrasse, bream, rays, gurnard and octopus; carp in the pond.","Sinks deep: conger, grouper, cod, catshark, monkfish, sharks; pike in the pond.",
+	"Flashes pearl: bream, wrasse, john dory, sunscale; golden orfe in the pond.","Shimmers in the dark: lantern bass, moonfin, gurnard; rainbow trout.","Heavy and bright: conger, grouper, monkfish, sea snake; pike.","Dives deepest: sharks, sunfish, tuna, giant squid, moonfin."]
 const LIKES = [
 	{0:2.0,3:2.0,2:1.6,13:.6,12:.6,7:.8, 22:1.8,23:1.6,24:1.0,25:1.0,28:.6},
 	{3:1.8,0:1.2,4:1.6,1:1.6,11:1.4,2:.8,6:.8, 22:1.4,24:2.0,25:2.0,27:1.8},
 	{1:1.6,4:1.6,8:2.0,11:1.6,16:2.0,12:1.2,13:1.0,15:1.0,7:1.0, 23:1.2,26:2.0,22:.6},
 	{9:2.0,5:2.0,13:1.6,10:1.8,14:2.0,15:1.2,17:2.0,18:2.0,19:1.6,20:2.0,21:2.0,6:1.2, 28:2.0,23:1.0,26:.8},
+	{4:2.2,1:2.0,12:2.4,7:2.0,3:1.0,2:1.2, 27:2.6,25:1.4,23:1.2},
+	{2:2.6,6:2.6,11:2.0,7:1.6,3:1.2, 25:2.6,24:1.6,27:1.4},
+	{9:2.6,5:2.6,14:2.6,15:2.2,10:2.0,13:1.6,16:1.6, 28:2.6,26:1.2},
+	{17:2.6,18:2.4,19:2.4,20:2.6,21:2.6,6:2.0,14:1.4, 28:1.6},
 ]
+# Charms, the third slot: only from favours at higher levels, because they would be too strong early on.
+const CHARMS = ["Four-leaf clover"]
+const CHARM_LUCK = [2.0]
+const CHARM_NOTES = ["Doubles your Luck."]
+const CHARM_LEVEL := 5
+
 # Colours and finishes for the second slot: each adds Luck, which brings the rarer fish more often.
 const COLOURS = ["Plain","Silver","Red","Glow"]
 const COLOUR_PRICE = [0,25,70,180]
 const LUCK = [1.0,1.2,1.35,1.6]
 const COLOUR_TINT = ["c9c9c0","e6ecef","d8463c","acf4d5"]
 
-static func roll(waters: String, night: bool, lure: int, colour: int) -> int:
+static func roll(waters: String, night: bool, lure: int, colour: int, charm_luck := 1.0) -> int:
 	var weights := PackedFloat32Array()
 	weights.resize(COUNT)
 	var likes: Dictionary = LIKES[clampi(lure, 0, LIKES.size() - 1)]
-	var luck: float = LUCK[clampi(colour, 0, LUCK.size() - 1)]
+	var luck: float = LUCK[clampi(colour, 0, LUCK.size() - 1)] * charm_luck
 	for i in COUNT:
 		var w: float = BASE[i] * float(WATERS[i].get(waters, .04)) * float(likes.get(i, .3))
 		# Sea fish never in fresh water, freshwater fish never in the sea.
@@ -148,3 +162,9 @@ static func weight_text(kg: float) -> String:
 	if kg < 1.0: return "%d g" % roundi(kg * 1000)
 	if kg < 20.0: return "%.1f kg" % kg
 	return "%d kg" % roundi(kg)
+
+# Cooking: each fish makes one dish, named by how fine a fish it is.
+const DISH_STYLE = ["Fried","Grilled","Baked","Roast","Feast of"]
+static func dish_name(fish: int) -> String:
+	var style: String = DISH_STYLE[mini(RANK[fish], 4)]
+	return style + " " + NAMES[fish].to_lower()

@@ -383,7 +383,58 @@ func shack() -> void:
 		await frames(3)
 		var act: Array = game.e_action()
 		check(not act.is_empty() and act[1] == "sleep", "E by the bed should sleep")
+		# The stove: cook a fish from the cooler into a dish.
+		game.hold[3] += 1
+		game.hold[11] += 1
+		game.walker.position = game.Cabin.ORIGIN + Vector3(.95, .04, .2)
+		game.walker.rotation.y = -PI * .5
+		await frames(3)
+		act = game.e_action()
+		check(not act.is_empty() and act[1] == "stove", "E by the stove should cook")
+		await shot("stove_room")
+		await key(KEY_E)
+		await frames(4)
+		await shot("stove")
+		var dishes_before: int = game.dishes.size()
+		var fish_before: int = game.cooler_load()
+		var picked: int = game.cookable()[game.stove_pick]
+		if picked == 11: await click(game.hud.card_button2.get_center())
+		await click(game.hud.card_button.get_center())
+		check(game.dishes.size() == dishes_before + 1 and game.cooler_load() == fish_before - 1, "Cook it should turn a fish into a dish")
+		game.card_item = ""
 		await leave()
+		# Old Tom on the jetty: a dish first, then his favour (a red gurnard) for the pearl spoon.
+		var tom: Node3D = game.world.folk[game.FOLK[0].who][0]
+		await place(tom.position + Vector3(0, 0, -1.4), 0.0, PI, -.12)
+		await frames(3)
+		act = game.e_action()
+		check(not act.is_empty() and act[1] == "folk:0", "E by Old Tom should talk to him (got %s)" % [act])
+		await key(KEY_E)
+		await frames(4)
+		await shot("folk_tom")
+		await click(game.hud.card_button.get_center())
+		check(game.favours[0] == 1, "giving Old Tom a dish should start his favour")
+		await frames(3)
+		await shot("folk_tom_ask")
+		var xp_before: int = game.xp
+		await click(game.hud.card_button.get_center())
+		check(game.favours[0] == 2 and game.lures_owned[4] and game.lure == 4 and game.xp > xp_before, "handing Old Tom a red gurnard should give the pearl spoon and xp")
+		game.card_item = ""
+		# Pip's favour needs level 5: at a low level she only chats.
+		game.xp = 0
+		var pip: Node3D = game.world.folk[game.FOLK[4].who][0]
+		await place(pip.position + Vector3(1.2, 0, 0), -PI * .5, PI * .5, -.12)
+		await frames(3)
+		await key(KEY_E)
+		await frames(3)
+		check(game.card_item == "folk:4" and game.hud.card.button == "", "Pip's favour should wait for level 5")
+		game.card_item = ""
+		game.xp = game.LEVEL_XP[4]
+		check(game.level() == 5, "enough xp should reach level 5")
+		game.hud.panel = "backpack"
+		await frames(4)
+		await shot("backpack_favours")
+		game.hud.panel = ""
 
 # ---------------------------------------------------------------- the fish house
 func bench() -> void:

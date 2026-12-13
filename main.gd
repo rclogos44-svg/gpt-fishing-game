@@ -133,11 +133,44 @@ var fillets: Array = []
 var counts: Array = []
 var biggest: Array = []
 var biggest_lure: Array = []
-var lures_owned := [true, false, false, false]
+var lures_owned := [true, false, false, false, false, false, false, false]
 var colours_owned := [true, false, false, false]
 var lure := 0
 var colour := 0
 var charm := -1
+var charms_owned := [false]
+# Cooking, levels and favours: dishes you've cooked (fish indices), experience, and how far each islander's favour has got.
+var dishes: Array = []
+var xp := 0
+var favours := [0, 0, 0, 0, 0]
+var stove_pick := 0
+var favour_marks: Array = []
+const DISH_ROOM := 8
+# The XP each level needs, from level 1. XP comes from what fills the game, not from repeating the same catch.
+const LEVEL_XP := [0, 100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200]
+const XP_NEW_FISH := 40
+const XP_RECORD := 10
+const XP_FAVOUR := 60
+const XP_DISH := 5
+# The islanders who ask favours: who they are in the world's folk list, the level their favour needs, the fish they
+# want once you've fed them, and what they give for it (the better lures, and at level 5 a charm).
+const FOLK := [
+	{"who": 1, "name": "Old Tom", "level": 1, "wants": 11, "gift": "lure:4",
+		"hello": "Been fishing this jetty sixty years.", "hungry": "I'd not say no to something hot from a pan.",
+		"ask": "Bring me a red gurnard, would you? They walk the sand off the beach.", "after": "That pearl spoon was my best. Look after it."},
+	{"who": 5, "name": "Bea the baker", "level": 2, "wants": 23, "gift": "lure:5",
+		"hello": "Bread's still warm, love.", "hungry": "I bake all day and never cook fish. Have you got some?",
+		"ask": "I'd love a striped perch from the pond or the creek.", "after": "The glimmer fly shines best after dark."},
+	{"who": 2, "name": "Mrs Marlow", "level": 3, "wants": 2, "gift": "lure:6",
+		"hello": "Lovely evening for a walk along the wharf.", "hungry": "My husband used to cook me fish on Fridays.",
+		"ask": "Could you catch me a lantern bass? They come in close at night.", "after": "That copper jig goes down where the big ones sulk."},
+	{"who": 3, "name": "Mr Penrose", "level": 4, "wants": 12, "gift": "lure:7",
+		"hello": "Good day. Fine boats in the harbour today.", "hungry": "A gentleman never refuses a good supper.",
+		"ask": "Find me a john dory. They hunt round the harbour and the rocks.", "after": "The brass diver reaches the sharks. Mind your fingers."},
+	{"who": 4, "name": "Pip", "level": 5, "wants": 27, "gift": "charm:0",
+		"hello": "I'm looking for crabs!", "hungry": "I'm starving. Is that fish?",
+		"ask": "Can you catch me a golden orfe? It's the gold one in the pond.", "after": "The clover's lucky. I found it by the creek."},
+]
 var boats_owned := [true, false, false]
 var boat_kind := 0
 var logbook := ConfigFile.new()
@@ -279,6 +312,7 @@ func _ready() -> void:
 		biggest[i] = 0.0
 		biggest_lure[i] = -1
 	load_game()
+	add_favour_marks()
 	hud.counts = counts
 	frame = actor().position
 	update_camera(1.0)
@@ -325,7 +359,9 @@ func load_game() -> void:
 	day_minutes = logbook.get_value("island", "time", 540.0)
 	for key in ["lures_owned", "colours_owned", "boats_owned"]:
 		var saved: Array = logbook.get_value("island", key, [])
-		if saved.size() == get(key).size(): set(key, saved.duplicate())
+		var have: Array = get(key)
+		# Older saves have fewer lures: keep what they had and leave the new ones unowned.
+		for i in mini(saved.size(), have.size()): have[i] = bool(saved[i])
 	lures_owned[0] = true
 	colours_owned[0] = true
 	boats_owned[0] = true
@@ -349,6 +385,17 @@ func load_game() -> void:
 		set_walking(true, Vector3(feet.x, Map.ground(feet.x, feet.z), feet.z))
 		walker.rotation.y = logbook.get_value("island", "facing", PI)
 	active_slot = clampi(logbook.get_value("island", "slot", Slot.ROD), 0, 1)
+	# Saves from before levels: count the journal so far.
+	var known := 0
+	for n in counts: known += 1 if n > 0 else 0
+	xp = maxi(int(logbook.get_value("island", "xp", known * XP_NEW_FISH)), 0)
+	dishes = (logbook.get_value("island", "dishes", []) as Array).filter(func(k): return k is int and k >= 0 and k < Catalog.COUNT)
+	var saved_favours: Array = logbook.get_value("island", "favours", [])
+	for i in mini(saved_favours.size(), favours.size()): favours[i] = clampi(int(saved_favours[i]), 0, 2)
+	var saved_charms: Array = logbook.get_value("island", "charms_owned", [])
+	for i in mini(saved_charms.size(), charms_owned.size()): charms_owned[i] = bool(saved_charms[i])
+	charm = clampi(logbook.get_value("island", "charm", -1), -1, Catalog.CHARMS.size() - 1)
+	if charm >= 0 and not charms_owned[charm]: charm = -1
 	view_yaw = 0.0
 
 func save_game() -> void:
@@ -364,7 +411,8 @@ func save_game() -> void:
 	if inside != "": feet = Map.spot(inside + "_door")
 	var state := {"coins": money, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
 		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
-		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD}
+		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD,
+		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm}
 	for key in state: logbook.set_value("island", key, state[key])
 	logbook.save(SAVE_PATH)
 
@@ -386,7 +434,94 @@ func grip() -> float:
 	return Catalog.GRIP[lure]
 
 func luck() -> float:
-	return Catalog.LUCK[colour]
+	return Catalog.LUCK[colour] * charm_luck()
+
+func charm_luck() -> float:
+	return Catalog.CHARM_LUCK[charm] if charm >= 0 else 1.0
+
+# ---------------------------------------------------------------- levels, cooking and favours
+func level() -> int:
+	var n := 1
+	for i in range(1, LEVEL_XP.size()):
+		if xp >= LEVEL_XP[i]: n = i + 1
+	return n
+
+func next_level_xp() -> int:
+	var n := level()
+	return LEVEL_XP[n] if n < LEVEL_XP.size() else -1
+
+func gain_xp(amount: int, why := "") -> void:
+	var before := level()
+	xp += amount
+	var now := level()
+	if now > before:
+		var news := "Level %d!" % now
+		for f in FOLK:
+			if f.level == now: news += "  %s has a favour for you." % f.name
+		toast(news, 4.5)
+	elif why != "": toast(why, 3.0)
+
+func cookable() -> Array:
+	var out: Array = []
+	for i in Catalog.COUNT:
+		if hold[i] + scaled[i] + fillets[i] > 0: out.append(i)
+	return out
+
+func cook(fish: int) -> void:
+	if dishes.size() >= DISH_ROOM:
+		toast("Your basket's full: give some dishes away first.")
+		return
+	if hold[fish] > 0: hold[fish] -= 1
+	elif scaled[fish] > 0: scaled[fish] -= 1
+	elif fillets[fish] > 0: fillets[fish] -= 1
+	else: return
+	dishes.append(fish)
+	sound(CHIME, -14)
+	gain_xp(XP_DISH)
+	toast("Cooked: %s" % Catalog.dish_name(fish))
+
+func in_cooler(fish: int) -> bool:
+	return hold[fish] + scaled[fish] + fillets[fish] > 0
+
+func take_from_cooler(fish: int) -> void:
+	if hold[fish] > 0: hold[fish] -= 1
+	elif scaled[fish] > 0: scaled[fish] -= 1
+	elif fillets[fish] > 0: fillets[fish] -= 1
+
+func gift_name(gift: String) -> String:
+	var parts := gift.split(":")
+	return Catalog.LURES[int(parts[1])] if parts[0] == "lure" else Catalog.CHARMS[int(parts[1])]
+
+# Somebody near you to talk to: an index into FOLK, or -1.
+func folk_near() -> int:
+	if not walking or inside != "": return -1
+	for i in FOLK.size():
+		var person: Node3D = world.folk[FOLK[i].who][0]
+		if walker.position.distance_to(person.position) < 2.3: return i
+	return -1
+
+# A gold "!" floats over anyone with something for you: hungry and ready for a favour, or waiting on a fish you have.
+func add_favour_marks() -> void:
+	for f in FOLK:
+		var mark := Label3D.new()
+		mark.text = "!"
+		mark.font_size = 96
+		mark.pixel_size = .006
+		mark.modulate = Color("#e9b949")
+		mark.outline_modulate = Color("#173b40")
+		mark.outline_size = 18
+		mark.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		mark.no_depth_test = false
+		world.folk[f.who][0].add_child(mark)
+		mark.position = Vector3(0, 2.75, 0)
+		favour_marks.append(mark)
+
+func update_favour_marks() -> void:
+	for i in favour_marks.size():
+		var f: Dictionary = FOLK[i]
+		var ready: bool = level() >= f.level and (favours[i] == 0 or (favours[i] == 1 and in_cooler(f.wants)))
+		favour_marks[i].visible = ready and inside == ""
+
 
 func toast(message: String, seconds := 3.5) -> void:
 	hud.toast = message
@@ -434,6 +569,7 @@ func e_action() -> Array:
 		var local := walker.position - Cabin.ORIGIN
 		if local.z > 1.04: return ["Leave", "leave"]
 		if Cabin.beside_bed(local): return ["Sleep", "sleep"]
+		if Cabin.beside_stove(local): return ["Cook", "stove"]
 		return []
 	if inside != "":
 		if shops[inside].at_door(walker.position - shops[inside].origin): return ["Leave", "leave"]
@@ -446,6 +582,8 @@ func e_action() -> Array:
 		if walker.position.distance_to(Map.spot(name + "_door")) < 1.6: return ["Go in", "enter:" + name]
 	if walker.position.distance_to(Map.spot("bench")) < 1.7: return ["Clean fish", "bench"]
 	if walker.position.distance_to(Map.spot("buyer_front")) < 1.8: return ["Sell fish", "buyer"]
+	var who := folk_near()
+	if who >= 0: return ["Talk to " + FOLK[who].name, "folk:%d" % who]
 	return []
 
 func interact() -> void:
@@ -477,8 +615,15 @@ func interact() -> void:
 		"buyer":
 			card_item = "buyer"
 			card_shop = ""
+		"stove":
+			card_item = "stove"
+			card_shop = ""
+			stove_pick = 0
 		_:
-			if what.begins_with("enter:"): enter(what.substr(6))
+			if what.begins_with("folk:"):
+				card_item = what
+				card_shop = ""
+			elif what.begins_with("enter:"): enter(what.substr(6))
 	ui_tick = 0
 	save_game()
 
@@ -592,8 +737,39 @@ func card_text() -> Dictionary:
 	var title := ""
 	var lines: Array = []
 	var button := ""
+	var button2 := ""
 	var owned := ""
 	match kind:
+		"stove":
+			title = "Grandad's stove"
+			var fish := cookable()
+			if fish.is_empty():
+				lines = ["Nothing to cook.", "Catch a fish and bring it home in your cooler.", "Dishes  %d / %d" % [dishes.size(), DISH_ROOM]]
+			else:
+				var k: int = fish[stove_pick % fish.size()]
+				lines = ["%s  →  %s" % [Catalog.NAMES[k], Catalog.dish_name(k)], "Dishes  %d / %d" % [dishes.size(), DISH_ROOM], "Islanders love a hot dish, and ask favours after."]
+				button = "Cook it"
+				if fish.size() > 1: button2 = "Another fish"
+		"folk":
+			var i := int(parts[1])
+			var f: Dictionary = FOLK[i]
+			title = f.name
+			if level() < f.level:
+				lines = [f.hello, "Come back at level %d:" % f.level, "I might have a favour to ask."]
+				owned = "Level %d  ·  %d / %d xp" % [level(), xp, LEVEL_XP[level()] if level() < LEVEL_XP.size() else xp]
+			elif favours[i] == 0:
+				lines = [f.hello, f.hungry]
+				if dishes.is_empty():
+					lines.append("Cook a fish on your shack's stove.")
+					owned = "No dishes yet"
+				else: button = "Give %s" % Catalog.dish_name(dishes[0])
+			elif favours[i] == 1:
+				lines = ["That was lovely, thank you.", f.ask, "I'll give you my %s." % gift_name(f.gift)]
+				if in_cooler(f.wants): button = "Hand over the %s" % Catalog.NAMES[f.wants].to_lower()
+				else: owned = "No %s in your cooler yet" % Catalog.NAMES[f.wants].to_lower()
+			else:
+				lines = [f.hello, f.after]
+				if not dishes.is_empty(): button = "Give %s" % Catalog.dish_name(dishes[0])
 		"buyer":
 			var whole := 0
 			var clean := 0
@@ -643,11 +819,51 @@ func card_text() -> Dictionary:
 			title = info[0]
 			lines = [info[2], "%d coins" % info[1], "Coming soon."]
 			owned = "Not for sale yet"
-	return {"title": title, "lines": lines, "button": button, "owned": owned, "note": "%d coins" % money}
+	var note := "%d coins" % money
+	if kind in ["stove", "folk"]: note = "Level %d" % level()
+	return {"title": title, "lines": lines, "button": button, "button2": button2, "owned": owned, "note": note}
 
-func card_pressed() -> void:
+func card_pressed(second := false) -> void:
 	var parts := card_item.split(":")
 	match parts[0]:
+		"stove":
+			var fish := cookable()
+			if fish.is_empty(): return
+			if second:
+				stove_pick = (stove_pick + 1) % fish.size()
+			else:
+				cook(fish[stove_pick % fish.size()])
+				var left := cookable()
+				if not left.is_empty(): stove_pick = stove_pick % left.size()
+		"folk":
+			var i := int(parts[1])
+			var f: Dictionary = FOLK[i]
+			if level() < f.level: return
+			if favours[i] == 0 and not dishes.is_empty():
+				var dish: int = dishes.pop_front()
+				favours[i] = 1
+				sound(CHIME, -14)
+				toast("%s enjoyed the %s" % [f.name, Catalog.dish_name(dish).to_lower()])
+			elif favours[i] == 1 and in_cooler(f.wants):
+				take_from_cooler(f.wants)
+				favours[i] = 2
+				var gift: String = f.gift
+				var g := gift.split(":")
+				if g[0] == "lure":
+					lures_owned[int(g[1])] = true
+					lure = int(g[1])
+				else:
+					charms_owned[int(g[1])] = true
+					charm = int(g[1])
+				sound(CHIME, -8)
+				gain_xp(XP_FAVOUR)
+				toast("%s gave you the %s! It's on your line." % [f.name, gift_name(gift)], 4.5)
+			elif favours[i] == 2 and not dishes.is_empty():
+				var dish: int = dishes.pop_front()
+				var thanks: int = Catalog.PRICE[dish] * 2
+				money += thanks
+				sound(CHIME, -14)
+				toast("%s gave you %d coins for the %s" % [f.name, thanks, Catalog.dish_name(dish).to_lower()])
 		"buyer":
 			var value := cargo_value()
 			if value <= 0: return
@@ -844,6 +1060,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if card_item != "":
 			if hud.card_button.has_point(event.position): card_pressed()
+			elif hud.card_button2.has_point(event.position): card_pressed(true)
 			elif not hud.card_rect().has_point(event.position) and inside != "": pick_display(event.position)
 			get_viewport().set_input_as_handled()
 			return
@@ -1076,7 +1293,7 @@ func start_cast(point: Vector3) -> void:
 	if kind == "creek": cast_at.y = Map.terrain(point.x, point.z) + .34
 	elif kind == "pond": cast_at.y = float(Map.pond[3]) + .02
 	var night := day_minutes < 360 or day_minutes > 1140
-	target = Catalog.roll(Map.waters(cast_at), night, lure, colour)
+	target = Catalog.roll(Map.waters(cast_at), night, lure, colour, charm_luck())
 	target_size = Catalog.size_roll()
 	float_body.position = cast_from
 	float_body.show()
@@ -1096,6 +1313,8 @@ func land_catch() -> void:
 	var first: bool = counts[target] == 0
 	counts[target] += 1
 	var record: bool = kg > biggest[target]
+	if first: gain_xp(XP_NEW_FISH)
+	elif record: gain_xp(XP_RECORD)
 	if record:
 		biggest[target] = kg
 		biggest_lure[target] = lure
@@ -1308,6 +1527,7 @@ func refresh_hud() -> void:
 	var act := e_action()
 	hud.e_label = act[0] if not act.is_empty() else ""
 	hud.card = card_text()
+	update_favour_marks()
 	hud.player_pos = Vector2(actor().position.x, actor().position.z) if inside == "" else Vector2(Map.spot(inside + "_door").x, Map.spot(inside + "_door").z)
 	hud.player_heading = (walker.rotation.y if walking else boat.rotation.y + PI / 2)
 	hud.where = "" if inside != "" else ""
