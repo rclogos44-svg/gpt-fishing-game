@@ -160,7 +160,7 @@ const BUILDS := [
 	{"key": "plants", "name": "Potted plants", "cost": 60, "level": 1, "note": "A fern, geraniums on the sill and ivy."},
 	{"key": "bunting", "name": "Bunting and lights", "cost": 90, "level": 1, "note": "Painted flags and warm lights on the beams."},
 	{"key": "chart", "name": "Sea chart", "cost": 120, "level": 2, "note": "A framed chart and a ship in a bottle."},
-	{"key": "armchair", "name": "Armchair by the stove", "cost": 180, "level": 3, "note": "A deep old chair, a footstool and some tea."},
+	{"key": "armchair", "name": "Armchair", "cost": 180, "level": 3, "note": "A deep old chair, a footstool and some tea."},
 	{"key": "tank_big", "name": "Bigger tank", "cost": 600, "level": 3, "needs": "basement", "note": "A long tank: 14 fish, and bigger ones fit."},
 	{"key": "tank_huge", "name": "Shark tank", "cost": 1500, "level": 5, "needs": "tank_big", "note": "A huge wall of glass: 30 fish, sharks and all."},
 ]
@@ -695,7 +695,6 @@ func e_action() -> Array:
 		if local.z > 1.04: return ["Leave", "leave"]
 		if Cabin.beside_plans(local): return ["Shack plans", "plans"]
 		if Cabin.beside_bed(local): return ["Sleep", "sleep"]
-		if Cabin.beside_stove(local): return ["Cook", "stove"]
 		return []
 	if inside != "":
 		if shops[inside].at_door(walker.position - shops[inside].origin): return ["Leave", "leave"]
@@ -706,6 +705,7 @@ func e_action() -> Array:
 	if near_jetty_board(): return ["Board", "board"]
 	for name in ["shack", "lures", "clothes", "pets", "boats"]:
 		if walker.position.distance_to(Map.spot(name + "_door")) < 1.6: return ["Go in", "enter:" + name]
+	if walker.position.distance_to(world.grill_spot()) < 1.6: return ["Cook", "stove"]
 	if walker.position.distance_to(Map.spot("bench")) < 1.7: return ["Clean fish", "bench"]
 	if walker.position.distance_to(Map.spot("buyer_front")) < 1.8: return ["Sell fish", "buyer"]
 	var who := folk_near()
@@ -885,7 +885,7 @@ func card_text() -> Dictionary:
 	var owned := ""
 	match kind:
 		"stove":
-			title = "Grandad's stove"
+			title = "Grandad's grill"
 			var fish := cookable()
 			if fish.is_empty():
 				lines = ["Nothing to cook.", "Catch a fish and bring it home in your cooler.", "Dishes  %d / %d" % [dishes.size(), DISH_ROOM]]
@@ -932,7 +932,7 @@ func card_text() -> Dictionary:
 			elif favours[i] == 0:
 				lines = [f.hello, f.hungry]
 				if dishes.is_empty():
-					lines.append("Cook a fish on your shack's stove.")
+					lines.append("Cook a fish on the grill by your shack.")
 					owned = "No dishes yet"
 				else: button = "Give %s" % Catalog.dish_name(dishes[0])
 			elif favours[i] == 1:
@@ -1320,7 +1320,7 @@ func walk(dt: float) -> void:
 	if axis.length() < .05: return
 	strolling = true
 	if inside != "": axis = axis.rotated(-atan2(2.1, 6.60))
-	running = (sprint_on or (touch.shown and axis.length() > .97)) and inside == ""
+	running = sprint_on and inside == ""
 	var pace := lerpf(WALK_SPEED, RUN_SPEED, run_amount) if not airborne else (RUN_SPEED if running else WALK_SPEED)
 	var step := axis * dt * pace
 	if inside != "":
@@ -1339,6 +1339,9 @@ func walk(dt: float) -> void:
 func stride(delta: Vector3) -> bool:
 	if delta.length() < .0001: return false
 	var p: Vector3 = walker.position + delta
+	# The grill by the shack is solid.
+	var grill := world.grill_spot()
+	if Vector2(p.x - grill.x, p.z - grill.z).length() < .75 and Vector2(p.x - grill.x, p.z - grill.z).length() < Vector2(walker.position.x - grill.x, walker.position.z - grill.z).length(): return false
 	var y := Map.ground(p.x, p.z)
 	if y < 0:
 		var past: Vector3 = p + delta.normalized() * .22

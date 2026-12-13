@@ -383,18 +383,24 @@ func shack() -> void:
 		await frames(3)
 		var act: Array = game.e_action()
 		check(not act.is_empty() and act[1] == "sleep", "E by the bed should sleep")
-		# The stove: cook a fish from the cooler into a dish.
+		game.card_item = ""
+		await build_shack()
+		await leave()
+		# The grill in the yard by the shack: cook a fish from the cooler into a dish.
 		game.hold[3] += 1
 		game.hold[11] += 1
-		game.walker.position = game.Cabin.ORIGIN + Vector3(.95, .04, .2)
-		game.walker.rotation.y = -PI * .5
-		await frames(3)
-		act = game.e_action()
-		check(not act.is_empty() and act[1] == "stove", "E by the stove should cook")
-		await shot("stove_room")
+		var grill: Vector3 = game.world.grill_spot()
+		var front := Vector3(sin(game.world.GRILL_TURN), 0, cos(game.world.GRILL_TURN))
+		await place(grill + front * 1.15, game.world.GRILL_TURN + PI, game.world.GRILL_TURN, -.3)
+		var act2: Array = game.e_action()
+		check(not act2.is_empty() and act2[1] == "stove", "E by the grill outside should cook (got %s)" % [act2])
+		await shot("grill")
+		game.walker.position = grill + front * .85
+		check(not game.stride(-front * .2) and game.stride(front * .2), "you shouldn't walk into the grill, but can walk away")
+		await place(grill + front * 1.15, game.world.GRILL_TURN + PI, game.world.GRILL_TURN, -.3)
 		await key(KEY_E)
 		await frames(4)
-		await shot("stove")
+		await shot("grill_card")
 		var dishes_before: int = game.dishes.size()
 		var fish_before: int = game.cooler_load()
 		var picked: int = game.cookable()[game.stove_pick]
@@ -402,8 +408,10 @@ func shack() -> void:
 		await click(game.hud.card_button.get_center())
 		check(game.dishes.size() == dishes_before + 1 and game.cooler_load() == fish_before - 1, "Cook it should turn a fish into a dish")
 		game.card_item = ""
-		await build_shack()
-		await leave()
+		game.hud.panel = "backpack"
+		await frames(4)
+		await shot("backpack_cooked")
+		game.hud.panel = ""
 		# Old Tom on the jetty: a dish first, then his favour (a red gurnard) for the pearl spoon.
 		var tom: Node3D = game.world.folk[game.FOLK[0].who][0]
 		await place(tom.position + Vector3(0, 0, -1.4), 0.0, PI, -.12)
@@ -627,8 +635,15 @@ func touch() -> void:
 		check(game.running and game.run_amount > .5, "with Sprint on, a half-pushed stick should run")
 		await shot("touch_sprint")
 		Input.action_release("ui_left")
+		for b in game.touch.buttons:
+			if b[0] == "sprint": t.position = b[2].get_center()
 		t.pressed = true
 		await send(t)
 		t.pressed = false
 		await send(t)
 		check(not game.sprint_on, "tapping Sprint again should turn it off")
+		# With Sprint off, the stick pushed all the way still walks.
+		Input.action_press("ui_left", 1.0)
+		await wait(.6)
+		check(not game.running and game.run_amount < .1, "with Sprint off, a fully pushed stick should walk")
+		Input.action_release("ui_left")

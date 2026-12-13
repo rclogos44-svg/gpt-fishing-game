@@ -378,6 +378,23 @@ func fish_in_cooler() -> Array:
 		if n > 0: out.append([i, n, game.hold[i], game.scaled[i], game.fillets[i]])
 	return out
 
+# A cooked fish: a warm tile, a plate, the fish browned with dark grill marks and a lemon slice.
+func cooked_tile(r: Rect2, kind: int, n: int) -> void:
+	box(r, Color("#f0c98a"), 7)
+	var plate := r.position + Vector2(r.size.x * .5, 23)
+	draw_set_transform(plate, 0, Vector2(1, .42))
+	draw_circle(Vector2.ZERO, 34, Color("#fbf6ea"))
+	draw_circle(Vector2.ZERO, 34, Color("#c9b48a"), false, 1.5)
+	draw_set_transform(Vector2.ZERO)
+	draw_texture_rect(portraits[kind], Rect2(r.position + Vector2(7, 8), Vector2(60, 30)), false, Color(3.0, 1.9, .95))
+	for j in 3:
+		var x := r.position.x + 24 + j * 11
+		draw_line(Vector2(x, r.position.y + 15), Vector2(x + 7, r.position.y + 31), Color("#4a2a17"), 2.2)
+	draw_circle(r.position + Vector2(62, 33), 5, Color("#f3d34a"))
+	draw_circle(r.position + Vector2(62, 33), 3, Color("#fbe98a"))
+	draw_string(sans, r.position + Vector2(0, 52), Catalog.DISH_STYLE[Catalog.RANK[kind]] + " " + NAMES[kind].split(" ")[-1].to_lower(), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, INK)
+	draw_string(sans, r.position + Vector2(0, 66), "×%d  cooked" % n, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, Color("#7a4a26"))
+
 func draw_backpack() -> void:
 	var w := 720.0
 	var h := 520.0
@@ -387,25 +404,35 @@ func draw_backpack() -> void:
 	# Left: the cooler's fish.
 	ink("Cooler  %d / %d" % [load, Catalog.COOLER_ROOM], origin + Vector2(24, 84), 18, INK)
 	var fish := fish_in_cooler()
-	if fish.is_empty():
+	if fish.is_empty() and game.dishes.is_empty():
 		ink("Empty. Catch something!", origin + Vector2(24, 116), 15, MUTED)
-	for k in fish.size():
-		var f: Array = fish[k]
+	# Cooked fish sit in the bag beside the raw ones: browned, with grill marks, on a plate.
+	var cooked := {}
+	for d in game.dishes: cooked[d] = cooked.get(d, 0) + 1
+	var tiles: Array = []
+	for f in fish: tiles.append(["raw", f])
+	for d in cooked: tiles.append(["dish", [d, cooked[d]]])
+	var shown_tiles := mini(tiles.size(), 12)
+	for k in shown_tiles:
 		var r := Rect2(origin + Vector2(20 + (k % 4) * 78, 98 + (k / 4) * 74), Vector2(74, 70))
-		box(r, Color("#e9dcbb"), 7)
-		draw_texture_rect(portraits[f[0]], Rect2(r.position + Vector2(5, 6), Vector2(64, 32)), false)
-		draw_string(sans, r.position + Vector2(0, 52), NAMES[f[0]].split(" ")[-1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
-		var sub := "×%d" % f[1]
-		if f[4] > 0: sub += "  fillet"
-		elif f[3] > 0: sub += "  scaled"
-		draw_string(sans, r.position + Vector2(0, 66), sub, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, MUTED)
-	# Dishes you've cooked, and the favours you've been asked.
-	var y := 98.0 + maxf(1.0, ceilf(fish.size() / 4.0)) * 74.0 + 14.0
+		var t: Array = tiles[k]
+		var f: Array = t[1]
+		if t[0] == "raw":
+			box(r, Color("#e9dcbb"), 7)
+			draw_texture_rect(portraits[f[0]], Rect2(r.position + Vector2(5, 6), Vector2(64, 32)), false)
+			draw_string(sans, r.position + Vector2(0, 52), NAMES[f[0]].split(" ")[-1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
+			var sub := "×%d" % f[1]
+			if f[4] > 0: sub += "  fillet"
+			elif f[3] > 0: sub += "  scaled"
+			draw_string(sans, r.position + Vector2(0, 66), sub, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, MUTED)
+		else:
+			cooked_tile(r, f[0], f[1])
+	if tiles.size() > shown_tiles:
+		ink("+%d more" % (tiles.size() - shown_tiles), origin + Vector2(250, 98 + 3 * 74 + 10), 12, MUTED)
+	var y := 98.0 + maxf(1.0, ceilf(shown_tiles / 4.0)) * 74.0 + 14.0
 	ink("Dishes  %d / %d" % [game.dishes.size(), game.DISH_ROOM], origin + Vector2(24, y), 16, INK)
-	if game.dishes.is_empty(): ink("Cook fish on the stove in your shack.", origin + Vector2(24, y + 20), 13, MUTED)
-	else:
-		var names: Array = game.dishes.map(func(d): return Catalog.dish_name(d))
-		wrap_text(", ".join(names.slice(0, 4)) + (" and %d more" % (names.size() - 4) if names.size() > 4 else ""), origin + Vector2(24, y + 20), 300, 13)
+	if game.dishes.is_empty(): ink("Cook fish on the grill by your shack.", origin + Vector2(24, y + 20), 13, MUTED)
+	else: ink("Cooked fish are the warm tiles. Islanders love them.", origin + Vector2(24, y + 20), 13, MUTED)
 	y += 64.0
 	ink("Favours", origin + Vector2(24, y), 16, INK)
 	var shown := 0

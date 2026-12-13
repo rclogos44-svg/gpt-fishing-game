@@ -26,6 +26,8 @@ const VIEWS := [
 	["slip_sea", Vector3(51, 4, 70), Vector3(51, 0, 42)],
 	["behind_lane", Vector3(-1, 4.5, 20), Vector3(-1, 2.5, 36)],
 	["fish_house", Vector3(-11, 3.6, 46), Vector3(-11, 2.6, 36)],
+	["shack_yard", Vector3(-39, 4.5, 39), Vector3(-44, 2, 32)],
+	["shack_yard_side", Vector3(-50, 4, 37), Vector3(-44, 2, 32)],
 	["boat_doors", Vector3(36, 3.2, 44), Vector3(36, 3, 35)],
 ]
 var world: Node3D

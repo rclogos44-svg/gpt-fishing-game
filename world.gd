@@ -17,6 +17,10 @@ var environment := Environment.new()
 var lamps: Array[MeshInstance3D] = []
 var doors := {}
 var gulls: Array[Node3D] = []
+# Where the grill stands, from the shack door, and which way its cooking side faces.
+const GRILL_FROM_DOOR := Vector3(-3.1, 0, 2.5)
+const GRILL_TURN := .5
+var grill: Node3D
 var swimmers: Array[Node3D] = []
 var swim_homes: Array[Vector3] = []
 var folk: Array = []
@@ -222,6 +226,10 @@ func add_gulls() -> void:
 		gulls.append(bird)
 
 # Fish swimming alone in loose loops at their own depths, scattered round the island's waters.
+static func grill_spot() -> Vector3:
+	var p: Vector3 = Map.spot("shack_door") + GRILL_FROM_DOOR
+	return Vector3(p.x, Map.ground(p.x, p.z), p.z)
+
 func add_swimmers() -> void:
 	var dice := RandomNumberGenerator.new()
 	dice.seed = 77
@@ -271,6 +279,12 @@ func add_folk() -> void:
 	cat.rotation.y = .7
 	cat.scale = Vector3.ONE * .8
 	for part in cat.find_children("*", "MeshInstance3D", true, false): part.material_override = still_paint
+	# Grandad's brick grill in the yard beside the shack: cook your catch on it.
+	grill = preload("res://assets/shack_grill.glb").instantiate()
+	add_child(grill)
+	grill.position = grill_spot()
+	grill.rotation.y = GRILL_TURN
+	for part in grill.find_children("*", "MeshInstance3D", true, false): part.material_override = still_paint
 
 func update_light(day_minutes: float) -> void:
 	daylight = smoothstep(-.28, .27, sin((day_minutes - 360) * TAU / 1440))

@@ -319,6 +319,53 @@ def tank(name, x0, x1, base, top, z0, z1, stand):
     m.save(name)
 
 
+def grill():
+    """Grandad's brick grill outside the shack: a low brick hearth with glowing coals, an iron grate with two fish on it,
+    a little chimney hood, a bucket of charcoal and tongs on a hook. Built with its cooking side facing +z."""
+    m = Model()
+    BRICK = ['a2553c', '94503a', 'ad6146', '8a4734']
+    # Brick hearth: courses of bricks, a gap at the front for the coals.
+    for r in range(5):
+        y = .06 + r * .12
+        off = (r % 2) * .1
+        for side in (-1, 1):
+            for k in range(2):
+                m.box((side * .42, y, -.27 + k * .27 + off * side), (.2, .11, .25), BRICK[(r + k) % 4])
+        for k in range(4):
+            x = -.33 + k * .22 + off
+            if abs(x) < .45: m.box((x, y, -.36), (.21, .11, .18), BRICK[(r + k + 1) % 4])
+    # A stone rim round the top, open in the middle over the grate.
+    for x in (-.45, .45):
+        m.box((x, .64, -.05), (.2, .05, .78), '8c8378')
+    m.box((0, .64, -.36), (.7, .05, .16), '8c8378')
+    # Coal bed and the glow.
+    m.box((0, .38, 0), (.64, .04, .56), '2a2624')
+    for k in range(14):
+        x = -.26 + (k * .37 % 1) * .52; z = -.2 + (k * .61 % 1) * .4
+        m.egg((x, .42, z), (.05, .035, .05), ['f29a3a', 'd9662e', '3a3330', 'ffc062'][k % 4], 6)
+    # The grate, with two fish grilling on it.
+    for k in range(8):
+        m.limb((-.32, .55, -.24 + k * .07), (.32, .55, -.24 + k * .07), .008, .008, '2d2b29', 4)
+    for x in (-.32, .32):
+        m.limb((x, .55, -.27), (x, .55, .27), .01, .01, '2d2b29', 4)
+    for k, (x, z) in enumerate(((-.12, -.08), (.14, .1))):
+        m.egg((x, .58, z), (.15, .03, .05), ['c48a4e', 'b8793f'][k], 10)
+        m.polygon([(x - .14, .59, z), (x - .21, .6, z - .04), (x - .21, .6, z + .04)], 'a86a35', (0, 1, 0))
+        for j in range(3):
+            m.limb((x - .08 + j * .06, .612, z - .04), (x - .05 + j * .06, .612, z + .04), .006, .006, '4a2e1c', 3)
+    # A hood and chimney at the back to carry the smoke up.
+    m.box((0, .78, -.4), (.5, .24, .05), '3a3734')
+    m.limb((0, .9, -.4), (0, 1.45, -.4), .06, .05, '3a3734', 10)
+    m.stack(0, 1.45, -.4, [(0, .09, .09), (.04, .09, .09), (.04, .05, .05)], ['2d2b29', '2d2b29'], 10)
+    # Charcoal bucket and tongs.
+    m.stack(.7, 0, .15, [(0, .12, .12), (.24, .14, .14), (.25, .13, .13)], ['5d6a6a', '5d6a6a'], 12)
+    for k in range(5):
+        m.egg((.66 + .03 * k, .25, .12 + .02 * (k % 2)), (.04, .03, .04), '2a2624', 6)
+    m.limb((.52, .58, .2), (.56, .2, .32), .008, .008, '6f7878', 4)
+    m.limb((.55, .58, .2), (.6, .2, .3), .008, .008, '6f7878', 4)
+    m.save('shack_grill')
+
+
 TANKS = {
     # name: x0, x1, base, top, z0, z1, stand
     'tank_small': (-1.3, 1.3, .62, 1.72, -2.75, -1.75, 'wood'),
@@ -338,4 +385,5 @@ if __name__ == '__main__':
     basement()
     for k, v in TANKS.items():
         tank(k, *v)
+    grill()
     print('shack things built')
