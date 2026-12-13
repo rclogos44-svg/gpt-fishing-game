@@ -73,7 +73,7 @@ func layout() -> Array:
 	if playing and game.walking and game.inside == "" and game.phase == game.Phase.SAIL:
 		out.append(["space", "Jump", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62
-		out.append(["sprint", "Sprint: on" if game.sprint_on else "Sprint", Rect2(right - 130, y - 52, 130, 52)])
+		out.append(["sprint", "Sprint: ON" if game.sprint_on else "Sprint", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62
 	return out
 
@@ -239,6 +239,7 @@ func _draw() -> void:
 		var r: Rect2 = b[2]
 		var on: bool = pressed_button == b[0] or (b[0] == "sprint" and game.sprint_on)
 		panel(r, GOLD, 12)
-		panel(r.grow(-3), Color("#284d4b") if on else INK, 10)
+		var lit: bool = b[0] == "sprint" and game.sprint_on
+		panel(r.grow(-3), GOLD if lit else (Color("#284d4b") if on else INK), 10)
 		var px := 22 if r.size.y >= 60 else 18
-		draw_string(sans, Vector2(r.position.x, r.get_center().y + px * .36), b[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, px, PAPER)
+		draw_string(sans, Vector2(r.position.x, r.get_center().y + px * .36), b[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, px, INK if lit else PAPER)

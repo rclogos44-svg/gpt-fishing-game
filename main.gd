@@ -27,7 +27,7 @@ const INDOOR_FAR := 185.0
 enum Slot { NONE, ROD, MAP, BACKPACK }
 enum Phase { SAIL, CAST, WAIT, BITE, REEL, LANDED }
 
-# Walking: the walk cycle follows the ground covered (see paint.gdshader), Shift (or the touch Sprint toggle) runs, Space jumps.
+# Walking: the walk cycle follows the ground covered (see paint.gdshader), Shift or the touch Sprint button toggles running, Space jumps.
 const GAIT_CYCLE := 1.05
 const RUN_CYCLE := 1.9
 const WALK_SPEED := 2.2
@@ -108,7 +108,7 @@ var toast_time := 0.0
 # The walk and the jump.
 var strolling := false
 var running := false
-# The touch Sprint button toggles this: run without holding the stick right at its edge.
+# Sprint, toggled by Shift or the touch Sprint button: stays on until tapped again.
 var sprint_on := false
 var run_amount := 0.0
 var jump_h := 0.0
@@ -819,6 +819,10 @@ func _input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_E:
 				if hud.panel == "": interact()
+			KEY_SHIFT:
+				# Sprint toggles: tap Shift (or the touch Sprint button) once to run, again to walk.
+				sprint_on = not sprint_on
+				if walking and inside == "": toast("Sprint on" if sprint_on else "Sprint off", 1.2)
 			KEY_1: pick_slot(Slot.ROD)
 			KEY_2, KEY_M: pick_slot(Slot.MAP)
 			KEY_3, KEY_B, KEY_TAB, KEY_I: pick_slot(Slot.BACKPACK)
@@ -916,7 +920,7 @@ func walk(dt: float) -> void:
 	if axis.length() < .05: return
 	strolling = true
 	if inside != "": axis = axis.rotated(-atan2(2.1, 6.60))
-	running = (Input.is_key_pressed(KEY_SHIFT) or sprint_on or (touch.shown and axis.length() > .97)) and inside == ""
+	running = (sprint_on or (touch.shown and axis.length() > .97)) and inside == ""
 	var pace := lerpf(WALK_SPEED, RUN_SPEED, run_amount) if not airborne else (RUN_SPEED if running else WALK_SPEED)
 	var step := axis * dt * pace
 	if inside != "":

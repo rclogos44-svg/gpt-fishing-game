@@ -152,10 +152,8 @@ func walking() -> void:
 	await place(game.Map.spot("start") + Vector3(-6, 0, 0), PI * .5, -PI * .5)
 	Input.action_press("ui_left")
 	Input.action_press("ui_up")
-	var shift := InputEventKey.new()
-	shift.keycode = KEY_SHIFT
-	shift.pressed = true
-	Input.parse_input_event(shift)
+	await key(KEY_SHIFT)
+	check(game.sprint_on, "tapping Shift should turn sprint on and keep it on")
 	await wait(.6)
 	Engine.time_scale = .2
 	await key(KEY_SPACE)
@@ -163,8 +161,8 @@ func walking() -> void:
 	await frames(2)
 	await shot("run_jump")
 	Engine.time_scale = 1.0
-	shift.pressed = false
-	Input.parse_input_event(shift)
+	await key(KEY_SHIFT)
+	check(not game.sprint_on, "tapping Shift again should turn sprint off")
 	Input.action_release("ui_left")
 	Input.action_release("ui_up")
 	check(running_jump, "Space while running should jump")
