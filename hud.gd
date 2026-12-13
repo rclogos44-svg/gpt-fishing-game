@@ -299,13 +299,13 @@ func draw_card() -> void:
 		ink(rows[i][0], r.position + Vector2(22, 72 + i * 22), rows[i][1], INK)
 	card_button = Rect2()
 	card_button2 = Rect2()
+	var wide := r.size.x - 40
+	if card.get("button2", "") != "":
+		card_button2 = Rect2(r.position + Vector2(20 + wide * .62 + 6, r.size.y - 82), Vector2(wide * .38 - 6, 40))
+		box(card_button2, Color("#6f7f74"), 8)
+		centered(card.button2, card_button2.get_center(), card_button2.get_center().y + 6, 15, PAPER, sans)
+		wide = wide * .62
 	if card.button != "":
-		var wide := r.size.x - 40
-		if card.get("button2", "") != "":
-			card_button2 = Rect2(r.position + Vector2(20 + wide * .62 + 6, r.size.y - 82), Vector2(wide * .38 - 6, 40))
-			box(card_button2, Color("#6f7f74"), 8)
-			centered(card.button2, card_button2.get_center(), card_button2.get_center().y + 6, 15, PAPER, sans)
-			wide = wide * .62
 		card_button = Rect2(r.position + Vector2(20, r.size.y - 82), Vector2(wide, 40))
 		box(card_button, INK, 8)
 		centered(card.button, card_button.get_center(), card_button.get_center().y + 6, 17 if card_button2.size.x == 0 else 15, PAPER, sans)

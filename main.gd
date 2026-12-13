@@ -152,6 +152,23 @@ const XP_NEW_FISH := 40
 const XP_RECORD := 10
 const XP_FAVOUR := 60
 const XP_DISH := 5
+const XP_BUILD := 30
+const XP_TANK := 15
+# Building up the shack from grandad's plans (the easel by the back wall): coins, and some need a level.
+const BUILDS := [
+	{"key": "basement", "name": "Basement aquarium", "cost": 250, "level": 2, "note": "Dig a stone basement with a fish tank for 6 fish."},
+	{"key": "plants", "name": "Potted plants", "cost": 60, "level": 1, "note": "A fern, geraniums on the sill and ivy."},
+	{"key": "bunting", "name": "Bunting and lights", "cost": 90, "level": 1, "note": "Painted flags and warm lights on the beams."},
+	{"key": "chart", "name": "Sea chart", "cost": 120, "level": 2, "note": "A framed chart and a ship in a bottle."},
+	{"key": "armchair", "name": "Armchair by the stove", "cost": 180, "level": 3, "note": "A deep old chair, a footstool and some tea."},
+	{"key": "tank_big", "name": "Bigger tank", "cost": 600, "level": 3, "needs": "basement", "note": "A long tank: 14 fish, and bigger ones fit."},
+	{"key": "tank_huge", "name": "Shark tank", "cost": 1500, "level": 5, "needs": "tank_big", "note": "A huge wall of glass: 30 fish, sharks and all."},
+]
+var built := {}
+var tank_fish: Array = []
+var build_pick := 0
+var tank_pick := 0
+var downstairs := false
 # The islanders who ask favours: who they are in the world's folk list, the level their favour needs, the fish they
 # want once you've fed them, and what they give for it (the better lures, and at level 5 a charm).
 const FOLK := [
@@ -396,6 +413,13 @@ func load_game() -> void:
 	for i in mini(saved_charms.size(), charms_owned.size()): charms_owned[i] = bool(saved_charms[i])
 	charm = clampi(logbook.get_value("island", "charm", -1), -1, Catalog.CHARMS.size() - 1)
 	if charm >= 0 and not charms_owned[charm]: charm = -1
+	built = {}
+	for key in logbook.get_value("island", "built", []):
+		for b in BUILDS:
+			if b.key == key: built[key] = true
+	tank_fish = (logbook.get_value("island", "tank", []) as Array).filter(func(k): return k is int and k >= 0 and k < Catalog.COUNT)
+	tank_fish.resize(mini(tank_fish.size(), Cabin.TANK_ROOM[tank_stage()]))
+	refresh_shack()
 	view_yaw = 0.0
 
 func save_game() -> void:
@@ -412,7 +436,8 @@ func save_game() -> void:
 	var state := {"coins": money, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
 		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
 		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD,
-		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm}
+		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm,
+		"built": built.keys(), "tank": tank_fish}
 	for key in state: logbook.set_value("island", key, state[key])
 	logbook.save(SAVE_PATH)
 
@@ -487,6 +512,100 @@ func take_from_cooler(fish: int) -> void:
 	if hold[fish] > 0: hold[fish] -= 1
 	elif scaled[fish] > 0: scaled[fish] -= 1
 	elif fillets[fish] > 0: fillets[fish] -= 1
+
+# ---------------------------------------------------------------- building up the shack and the aquarium
+func tank_stage() -> int:
+	if built.has("tank_huge"): return 3
+	if built.has("tank_big"): return 2
+	if built.has("basement"): return 1
+	return 0
+
+func refresh_shack() -> void:
+	cabin.show_builds(built)
+	cabin.fill_tank(tank_stage(), tank_fish, world)
+
+# Why a plan can't be built yet, or "" if it can (coins aside).
+func build_blocked(b: Dictionary) -> String:
+	if built.has(b.key): return "Built"
+	if level() < b.level: return "Needs level %d" % b.level
+	if b.has("needs") and not built.has(b.needs):
+		for other in BUILDS:
+			if other.key == b.needs: return "First: %s" % other.name
+	return ""
+
+func build(b: Dictionary) -> void:
+	if build_blocked(b) != "": return
+	if not pay(b.cost): return
+	built[b.key] = true
+	sound(CHIME, -8)
+	refresh_shack()
+	gain_xp(XP_BUILD)
+	var news := {"basement": "Basement dug! Go down the hatch by the bed.", "tank_big": "The bigger tank is in, down in the basement.",
+		"tank_huge": "The shark tank is in! Room for anything now."}
+	toast(news.get(b.key, "Built: %s" % b.name), 4.5)
+
+# Whole fish in your cooler that fit the tank (cleaned fish can't swim).
+func tank_ready() -> Array:
+	var out: Array = []
+	for i in Catalog.COUNT:
+		if hold[i] > 0 and Catalog.SIZE[i] <= Cabin.TANK_BIGGEST[tank_stage()]: out.append(i)
+	return out
+
+func too_big_for_tank() -> Array:
+	var out: Array = []
+	for i in Catalog.COUNT:
+		if hold[i] > 0 and Catalog.SIZE[i] > Cabin.TANK_BIGGEST[tank_stage()]: out.append(i)
+	return out
+
+func put_in_tank(fish: int) -> void:
+	if tank_fish.size() >= Cabin.TANK_ROOM[tank_stage()] or hold[fish] <= 0: return
+	hold[fish] -= 1
+	var new_kind := not tank_fish.has(fish)
+	tank_fish.append(fish)
+	cabin.fill_tank(tank_stage(), tank_fish, world)
+	sound(SPLASH, -12)
+	if new_kind: gain_xp(XP_TANK, "The %s swims off into the tank" % Catalog.NAMES[fish].to_lower())
+	else: toast("The %s swims off into the tank" % Catalog.NAMES[fish].to_lower())
+
+func go_down() -> void:
+	through_door = true
+	var go := create_tween()
+	var hatch := Cabin.ORIGIN + Vector3(Cabin.TRAPDOOR.get_center().x, .04, Cabin.TRAPDOOR.get_center().y)
+	go.tween_property(walker, "position", hatch, .25)
+	go.tween_property(walker, "position", hatch + Vector3(0, -1.4, 0), .35)
+	go.tween_callback(func():
+		downstairs = true
+		card_item = ""
+		cabin.downstairs(true)
+		camera.environment = cabin.cellar_air
+		camera.size = 8.4
+		var base := Cabin.ORIGIN + Cabin.CELLAR
+		camera.position = base + Vector3(2.6, 5.8, 8.8)
+		camera.look_at(base + Vector3(0, .9, -.5))
+		walker.position = base + Cabin.LADDER + Vector3(0, 1.2, 0)
+		walker.rotation.y = PI * .5)
+	go.tween_property(walker, "position", Cabin.ORIGIN + Cabin.CELLAR + Cabin.LADDER, .35)
+	go.tween_callback(func(): through_door = false)
+
+func go_up() -> void:
+	through_door = true
+	var go := create_tween()
+	var foot := Cabin.ORIGIN + Cabin.CELLAR + Cabin.LADDER
+	go.tween_property(walker, "position", foot, .2)
+	go.tween_property(walker, "position", foot + Vector3(0, 1.4, 0), .35)
+	go.tween_callback(func():
+		downstairs = false
+		card_item = ""
+		cabin.downstairs(false)
+		camera.environment = cabin.ambience
+		camera.size = 5.45
+		camera.position = Cabin.ORIGIN + Vector3(2.1, 4.55, 6.60)
+		camera.look_at(Cabin.ORIGIN + Vector3(0, .74, 0))
+		var hatch := Cabin.ORIGIN + Vector3(Cabin.TRAPDOOR.get_center().x, .04, Cabin.TRAPDOOR.get_center().y)
+		walker.position = hatch + Vector3(0, -1.2, 0)
+		walker.rotation.y = 0.0)
+	go.tween_property(walker, "position", Cabin.ORIGIN + Vector3(Cabin.TRAPDOOR.get_center().x, .04, Cabin.TRAPDOOR.end.y + .25), .35)
+	go.tween_callback(func(): through_door = false)
 
 func gift_name(gift: String) -> String:
 	var parts := gift.split(":")
@@ -567,7 +686,14 @@ func e_action() -> Array:
 	if card_item != "": return ["Close", "close_card"]
 	if inside == "shack":
 		var local := walker.position - Cabin.ORIGIN
+		if downstairs:
+			local -= Cabin.CELLAR
+			if Cabin.at_ladder(local): return ["Climb up", "up"]
+			if Cabin.at_tank(local, tank_stage()): return ["Aquarium", "tank"]
+			return []
+		if built.has("basement") and Cabin.on_trapdoor(local): return ["Go down", "down"]
 		if local.z > 1.04: return ["Leave", "leave"]
+		if Cabin.beside_plans(local): return ["Shack plans", "plans"]
 		if Cabin.beside_bed(local): return ["Sleep", "sleep"]
 		if Cabin.beside_stove(local): return ["Cook", "stove"]
 		return []
@@ -619,6 +745,22 @@ func interact() -> void:
 			card_item = "stove"
 			card_shop = ""
 			stove_pick = 0
+		"plans":
+			card_item = "plans"
+			card_shop = ""
+			build_pick = 0
+			for i in BUILDS.size():
+				if not built.has(BUILDS[i].key):
+					build_pick = i
+					break
+		"tank":
+			card_item = "tank"
+			card_shop = ""
+			tank_pick = 0
+		"down":
+			go_down()
+		"up":
+			go_up()
 		_:
 			if what.begins_with("folk:"):
 				card_item = what
@@ -659,6 +801,8 @@ func arrive(name: String) -> void:
 	camera.far = INDOOR_FAR
 	gait.set_shader_parameter("daylight", 1.0)
 	if name == "shack":
+		downstairs = false
+		cabin.downstairs(false)
 		walker.position = Cabin.ORIGIN + Cabin.ENTRY + Vector3(0, 0, .3)
 		walker.rotation.y = PI
 		camera.environment = cabin.ambience
@@ -750,6 +894,34 @@ func card_text() -> Dictionary:
 				lines = ["%s  →  %s" % [Catalog.NAMES[k], Catalog.dish_name(k)], "Dishes  %d / %d" % [dishes.size(), DISH_ROOM], "Islanders love a hot dish, and ask favours after."]
 				button = "Cook it"
 				if fish.size() > 1: button2 = "Another fish"
+		"plans":
+			var b: Dictionary = BUILDS[build_pick]
+			title = b.name
+			var done := 0
+			for other in BUILDS: done += 1 if built.has(other.key) else 0
+			lines = [b.note, "%d coins" % b.cost if not built.has(b.key) else "Already built", "Shack plans %d of %d  ·  %d built" % [build_pick + 1, BUILDS.size(), done]]
+			var blocked := build_blocked(b)
+			if blocked == "": button = "Build it  ·  %d coins" % b.cost
+			else: owned = blocked
+			button2 = "Next plan"
+		"tank":
+			var room: int = Cabin.TANK_ROOM[tank_stage()]
+			title = "Your aquarium"
+			var fit := tank_ready()
+			var kinds := {}
+			for k in tank_fish: kinds[k] = true
+			var count_line := "%d / %d fish  ·  %d kinds" % [tank_fish.size(), room, kinds.size()]
+			if tank_fish.size() >= room:
+				lines = ["The tank is full.", count_line, "Build a bigger tank from the shack plans." if tank_stage() < 3 else "What a sight!"]
+			elif fit.is_empty():
+				var big := too_big_for_tank()
+				if not big.is_empty(): lines = ["The %s is too big for this tank." % Catalog.NAMES[big[0]].to_lower(), count_line, "A bigger tank from the plans will fit it."]
+				else: lines = ["Bring a whole fish home in your cooler.", count_line, "Cleaned fish can't swim!"]
+			else:
+				var k: int = fit[tank_pick % fit.size()]
+				lines = ["Put in: %s" % Catalog.NAMES[k], count_line, "It swims here for good. New kinds earn xp."]
+				button = "Put it in"
+				if fit.size() > 1: button2 = "Another fish"
 		"folk":
 			var i := int(parts[1])
 			var f: Dictionary = FOLK[i]
@@ -820,12 +992,23 @@ func card_text() -> Dictionary:
 			lines = [info[2], "%d coins" % info[1], "Coming soon."]
 			owned = "Not for sale yet"
 	var note := "%d coins" % money
-	if kind in ["stove", "folk"]: note = "Level %d" % level()
+	if kind in ["stove", "folk", "tank"]: note = "Level %d" % level()
 	return {"title": title, "lines": lines, "button": button, "button2": button2, "owned": owned, "note": note}
 
 func card_pressed(second := false) -> void:
 	var parts := card_item.split(":")
 	match parts[0]:
+		"plans":
+			if second: build_pick = (build_pick + 1) % BUILDS.size()
+			else: build(BUILDS[build_pick])
+		"tank":
+			var fit := tank_ready()
+			if fit.is_empty(): return
+			if second: tank_pick = (tank_pick + 1) % fit.size()
+			else:
+				put_in_tank(fit[tank_pick % fit.size()])
+				var left := tank_ready()
+				if not left.is_empty(): tank_pick = tank_pick % left.size()
 		"stove":
 			var fish := cookable()
 			if fish.is_empty(): return
@@ -1061,7 +1244,7 @@ func _input(event: InputEvent) -> void:
 		if card_item != "":
 			if hud.card_button.has_point(event.position): card_pressed()
 			elif hud.card_button2.has_point(event.position): card_pressed(true)
-			elif not hud.card_rect().has_point(event.position) and inside != "": pick_display(event.position)
+			elif not hud.card_rect().has_point(event.position) and inside != "" and inside != "shack": pick_display(event.position)
 			get_viewport().set_input_as_handled()
 			return
 		if inside != "" and inside != "shack" and not through_door:
@@ -1143,7 +1326,10 @@ func walk(dt: float) -> void:
 	if inside != "":
 		for delta in [Vector3(step.x, 0, 0), Vector3(0, 0, step.y)]:
 			var p: Vector3 = walker.position + delta
-			var ok: bool = Cabin.walkable(p - Cabin.ORIGIN) if inside == "shack" else shops[inside].walkable(p - shops[inside].origin)
+			var ok: bool
+			if inside != "shack": ok = shops[inside].walkable(p - shops[inside].origin)
+			elif downstairs: ok = Cabin.cellar_walkable(p - Cabin.ORIGIN - Cabin.CELLAR, tank_stage())
+			else: ok = Cabin.walkable_with(p - Cabin.ORIGIN, built.has("armchair"))
 			if ok: walker.position = p
 	elif not stride(Vector3(step.x, 0, step.y)):
 		stride(Vector3(step.x, 0, 0))

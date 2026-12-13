@@ -402,6 +402,7 @@ func shack() -> void:
 		await click(game.hud.card_button.get_center())
 		check(game.dishes.size() == dishes_before + 1 and game.cooler_load() == fish_before - 1, "Cook it should turn a fish into a dish")
 		game.card_item = ""
+		await build_shack()
 		await leave()
 		# Old Tom on the jetty: a dish first, then his favour (a red gurnard) for the pearl spoon.
 		var tom: Node3D = game.world.folk[game.FOLK[0].who][0]
@@ -435,6 +436,97 @@ func shack() -> void:
 		await frames(4)
 		await shot("backpack_favours")
 		game.hud.panel = ""
+
+# Grandad's plans: dig the basement, put fish in the tank, decorate, then the shark tank.
+func build_shack() -> void:
+	var xp_was: int = game.xp
+	game.money = 4000
+	game.xp = game.LEVEL_XP[1]
+	game.walker.position = game.Cabin.ORIGIN + Vector3(-.2, .04, -.95)
+	await frames(3)
+	var act: Array = game.e_action()
+	check(not act.is_empty() and act[1] == "plans", "E by the easel should open the shack plans (got %s)" % [act])
+	await key(KEY_E)
+	await frames(4)
+	await shot("plans")
+	check(game.card_item == "plans" and game.BUILDS[game.build_pick].key == "basement", "the plans should start at the basement")
+	await click(game.hud.card_button.get_center())
+	check(game.built.has("basement") and game.money == 4000 - game.BUILDS[0].cost, "Build it should dig the basement for its coins")
+	game.card_item = ""
+	# Down the hatch.
+	game.walker.position = game.Cabin.ORIGIN + Vector3(game.Cabin.TRAPDOOR.get_center().x, .04, game.Cabin.TRAPDOOR.get_center().y)
+	await frames(3)
+	act = game.e_action()
+	check(not act.is_empty() and act[1] == "down", "E on the hatch should go down (got %s)" % [act])
+	await key(KEY_E)
+	await wait(1.4)
+	check(game.downstairs and not game.through_door, "you should be in the basement")
+	for k in [0, 1, 2, 3, 6, 18]: game.hold[k] += 1
+	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + Vector3(.3, .04, -1.0)
+	await frames(3)
+	act = game.e_action()
+	check(not act.is_empty() and act[1] == "tank", "E at the tank should open the aquarium (got %s)" % [act])
+	check(not game.Cabin.cellar_walkable(Vector3(0, 0, -1.9), 1), "you shouldn't walk into the tank")
+	await key(KEY_E)
+	await frames(4)
+	await shot("tank_card")
+	for i in 5:
+		if game.hud.card.button != "": await click(game.hud.card_button.get_center())
+		await frames(2)
+	check(game.tank_fish.size() == 5 and game.hold[18] == 1, "five fish should go in the small tank and the hammerhead should stay out (%s)" % [game.tank_fish])
+	await frames(3)
+	await shot("tank_full_card")
+	game.card_item = ""
+	await wait(1.0)
+	await shot("basement_small")
+	# Up again, build everything else.
+	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + game.Cabin.LADDER + Vector3(.3, 0, 0)
+	await frames(3)
+	act = game.e_action()
+	check(not act.is_empty() and act[1] == "up", "E by the ladder should climb up (got %s)" % [act])
+	await key(KEY_E)
+	await wait(1.4)
+	check(not game.downstairs and game.inside == "shack", "you should be back up in the shack")
+	game.xp = game.LEVEL_XP[4]
+	game.walker.position = game.Cabin.ORIGIN + Vector3(-.2, .04, -.95)
+	await frames(3)
+	await key(KEY_E)
+	await frames(3)
+	for i in game.BUILDS.size():
+		if game.hud.card.button != "": await click(game.hud.card_button.get_center())
+		await frames(2)
+		await click(game.hud.card_button2.get_center())
+		await frames(2)
+	check(game.built.size() == game.BUILDS.size(), "every plan should be buildable at level 5 (%s)" % [game.built.keys()])
+	game.card_item = ""
+	game.walker.position = game.Cabin.ORIGIN + Vector3(.2, .04, .2)
+	await frames(6)
+	await shot("shack_built")
+	check(not game.Cabin.walkable_with(Vector3(1.22, 0, .8), true), "the armchair should be in the way")
+	check(game.Cabin.walkable_with(game.Cabin.ENTRY, true), "the doorway should stay clear with the armchair in")
+	game.walker.position = game.Cabin.ORIGIN + Vector3(game.Cabin.TRAPDOOR.get_center().x, .04, game.Cabin.TRAPDOOR.get_center().y)
+	await frames(2)
+	await key(KEY_E)
+	await wait(1.4)
+	for k in [17, 20, 8, 16, 5, 14, 10]: game.hold[k] += 1
+	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + Vector3(-1.0, .04, -.3)
+	await frames(3)
+	await key(KEY_E)
+	await frames(3)
+	for i in 10:
+		if game.hud.card.button != "": await click(game.hud.card_button.get_center())
+		await frames(2)
+	check(game.tank_fish.has(18) and game.tank_fish.has(17) and game.tank_fish.size() >= 12, "the sharks should fit the shark tank (%s)" % [game.tank_fish])
+	game.card_item = ""
+	game.hold[11] = maxi(game.hold[11], 1)
+	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + Vector3(.6, .04, 1.2)
+	await wait(1.5)
+	await shot("basement_shark_tank")
+	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + game.Cabin.LADDER
+	await frames(2)
+	await key(KEY_E)
+	await wait(1.4)
+	game.xp = xp_was
 
 # ---------------------------------------------------------------- the fish house
 func bench() -> void:
