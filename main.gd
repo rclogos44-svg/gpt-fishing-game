@@ -27,7 +27,7 @@ const INDOOR_FAR := 185.0
 enum Slot { NONE, ROD, MAP, BACKPACK }
 enum Phase { SAIL, CAST, WAIT, BITE, REEL, LANDED }
 
-# Walking: the walk cycle follows the ground covered (see paint.gdshader), Shift runs, Space jumps.
+# Walking: the walk cycle follows the ground covered (see paint.gdshader), Shift (or the touch Sprint toggle) runs, Space jumps.
 const GAIT_CYCLE := 1.05
 const RUN_CYCLE := 1.9
 const WALK_SPEED := 2.2
@@ -108,6 +108,8 @@ var toast_time := 0.0
 # The walk and the jump.
 var strolling := false
 var running := false
+# The touch Sprint button toggles this: run without holding the stick right at its edge.
+var sprint_on := false
 var run_amount := 0.0
 var jump_h := 0.0
 var jump_v := 0.0
@@ -914,7 +916,7 @@ func walk(dt: float) -> void:
 	if axis.length() < .05: return
 	strolling = true
 	if inside != "": axis = axis.rotated(-atan2(2.1, 6.60))
-	running = (Input.is_key_pressed(KEY_SHIFT) or (touch.shown and axis.length() > .97)) and inside == ""
+	running = (Input.is_key_pressed(KEY_SHIFT) or sprint_on or (touch.shown and axis.length() > .97)) and inside == ""
 	var pace := lerpf(WALK_SPEED, RUN_SPEED, run_amount) if not airborne else (RUN_SPEED if running else WALK_SPEED)
 	var step := axis * dt * pace
 	if inside != "":
@@ -1252,7 +1254,7 @@ func _physics_process(dt: float) -> void:
 
 # The rod shows while it's your slot or while you fish; the cooler is carried in front when it's your slot.
 func sync_hands() -> void:
-	var fishing := phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL]
+	var fishing := phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL, Phase.LANDED]
 	var rod_out := inside == "" and sleep_time <= 0 and not launching and (fishing or (active_slot == Slot.ROD and phase == Phase.SAIL))
 	rod.visible = rod_out
 	walker.visible = walking

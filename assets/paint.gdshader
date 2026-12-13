@@ -7,6 +7,8 @@ uniform float sip=0.;
 uniform float cast_lift=0.;
 uniform float walk_phase=0.;
 uniform float walk_amount=0.;
+// Only the island's buildings light their windows: on people and boats the same blue-grey lit up in patches.
+uniform bool windows=false;
 varying vec3 world_normal;
 varying vec3 surface_pos;
 varying vec3 world_pos;
@@ -155,7 +157,7 @@ void fragment(){
 	float grain=smoothstep(.87,.99,stroke)*.025;
 	vec3 lit=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.44,.56,.74),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
 	// After dark, about half the windows glow warm: the town's dark window glass, picked out by its colour.
-	if(daylight<.6 && distance(pigment,vec3(.184,.286,.314))<.035){
+	if(windows && daylight<.6 && distance(pigment,vec3(.184,.286,.314))<.035){
 		vec3 cell=floor(world_pos*vec3(.7,.45,.7));
 		float pick=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
 		lit=mix(lit,vec3(1.,.78,.42),step(.48,pick)*smoothstep(.6,.15,daylight)*.92);

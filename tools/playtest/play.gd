@@ -244,9 +244,11 @@ func fishing() -> void:
 		await process_frame
 	check(game.phase == game.Phase.LANDED, "a full reel should land the fish")
 	await wait(.5)
+	check(game.rod.visible, "the rod should stay in hand while the fish is landed")
 	await shot("landed")
 	await wait(2.0)
 	check(game.phase == game.Phase.SAIL, "the landed fish should go into the cooler")
+	check(game.rod.visible, "the rod should still be in hand after a catch")
 	check(game.cooler_load() == load_before + 1, "the catch should be in the cooler")
 	check(game.counts.reduce(func(a, b): return a + b, 0) >= 1, "the catch should be in the journal")
 	# A better lure widens the green band.
@@ -459,3 +461,26 @@ func touch() -> void:
 	check(game.touch.shown and game.hud.touch_mode, "a touch should show the touch controls")
 	await frames(5)
 	await shot("touch")
+	# The Sprint button toggles running with the stick only part way out.
+	var sprint_rect := Rect2()
+	for b in game.touch.buttons:
+		if b[0] == "sprint": sprint_rect = b[2]
+	check(sprint_rect.size.x > 0, "the touch controls should have a Sprint button")
+	if sprint_rect.size.x > 0:
+		t.position = sprint_rect.get_center()
+		t.pressed = true
+		await send(t)
+		t.pressed = false
+		await send(t)
+		check(game.sprint_on, "tapping Sprint should turn sprinting on")
+		await place(game.Map.spot("start") + Vector3(-6, 0, 0), PI * .5, -PI * .5)
+		Input.action_press("ui_left", .6)
+		await wait(.8)
+		check(game.running and game.run_amount > .5, "with Sprint on, a half-pushed stick should run")
+		await shot("touch_sprint")
+		Input.action_release("ui_left")
+		t.pressed = true
+		await send(t)
+		t.pressed = false
+		await send(t)
+		check(not game.sprint_on, "tapping Sprint again should turn it off")

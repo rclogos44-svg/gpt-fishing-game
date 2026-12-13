@@ -21,6 +21,7 @@ var swimmers: Array[Node3D] = []
 var swim_homes: Array[Vector3] = []
 var folk: Array = []
 var folk_paint := ShaderMaterial.new()
+var island_paint: ShaderMaterial
 var cave_light := OmniLight3D.new()
 var clock := 0.0
 var daylight := 1.0
@@ -95,6 +96,9 @@ func depth_texture() -> ImageTexture:
 func _ready() -> void:
 	Map.load_map()
 	var island := painted(ISLAND)
+	island_paint = mat_cache["boat_paint"].duplicate()
+	island_paint.set_shader_parameter("windows", true)
+	for part in island.find_children("*", "MeshInstance3D", true, false): part.material_override = island_paint
 	add_child(island)
 	camera_solid(island)
 	var floor_mesh := PlaneMesh.new()
@@ -271,7 +275,7 @@ func add_folk() -> void:
 func update_light(day_minutes: float) -> void:
 	daylight = smoothstep(-.28, .27, sin((day_minutes - 360) * TAU / 1440))
 	dusk = (1.0 - absf(2.0 * daylight - 1.0))
-	for mat in [sky_mat, tide, folk_paint, mat_cache.get("boat_paint"), mat_cache.get("fish_paint")]:
+	for mat in [sky_mat, tide, folk_paint, island_paint, mat_cache.get("boat_paint"), mat_cache.get("fish_paint")]:
 		if mat == null: continue
 		mat.set_shader_parameter("daylight", daylight)
 		mat.set_shader_parameter("dusk", dusk)

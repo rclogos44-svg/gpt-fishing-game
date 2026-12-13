@@ -62,6 +62,16 @@ def solid(x, z, rx, rz, round_shape=False, top=100.0):
     blockers.append([round(x, 3), round(z, 3), round(rx, 3), round(rz, 3), int(round_shape), round(top, 3)])
 
 
+def unseen(fn, *args, **kw):
+    """Builds into a scrap model: takes the same random numbers as before, so removing a part leaves the trees put."""
+    global m
+    keep, m = m, Model()
+    try:
+        fn(*args, **kw)
+    finally:
+        m = keep
+
+
 def box(c, s, color, var=.02):
     x, y, z = c
     a, b, d = [v / 2 for v in s]
@@ -387,8 +397,8 @@ def arch_sign(text, x0, x1, z, y0):
     m.limb((x0 - .2, y0 + 2.62, z), (x1 + .2, y0 + 2.62, z), .06, .06, '5e4632', 5)
     c = ((x0 + x1) / 2, y0 + 2.3, z)
     card(c, 0.0, x1 - x0 - .3, .46, .07, 'f3efe4')
-    card(c, 0.0, x1 - x0 - .18, .56, .05, '2f4950')
-    words(text, c, 0.0, x1 - x0 - .6, .07, '2f4950')
+    card(c, 0.0, x1 - x0 - .18, .56, .05, '2b3f47')
+    words(text, c, 0.0, x1 - x0 - .6, .07, '2b3f47')
     for x in (x0, x1):
         m.egg((x, y0 + 2.82, z), (.11, .07, .11), '5e4632', 6)
 
@@ -397,8 +407,8 @@ def signs():
     base = VILLAGE_Y
     top1 = base + 2.75
     hanging_sign('Your Shack', -42.0 + 3.2 + .15, 31.0, top1 - .1, '6f6a5e', 'd8d0bd', 'f6ead0', 'house')
-    hanging_sign('Lures & Tackle', -24.0 + 3.6 + .15, 36.0, top1 - .1, '2f4950', 'f3e6c8', 'f6ead0', 'lure')
-    hanging_sign('Fish House', -9.5 + 4.5 + .15, 36.0, base + 2.6, '2f4950', 'f3efe6', 'f6ead0', 'fish')
+    hanging_sign('Lures & Tackle', -24.0 + 3.6 + .15, 36.0, top1 - .1, '2b3f47', 'f3e6c8', 'f6ead0', 'lure')
+    hanging_sign('Fish House', -9.5 + 4.5 + .15, 36.0, base + 2.6, '2b3f47', 'f3efe6', 'f6ead0', 'fish')
     hanging_sign('Clothing', 6.5 + 3.5 + .15, 36.0, top1 - .1, '3f6b6a', 'e8d9b5', 'f6ead0', 'shirt')
     hanging_sign('Pet Shop', 19.5 + 3.5 + .15, 36.0, top1 - .1, '7a5c40', 'f3efe6', 'f6ead0', 'paw')
     hanging_sign('Boat Shop', 35.5 + 6.0 + .15, 35.0, base + 2.9, '3f5f4a', 'd9cfb7', 'f6ead0', 'boat')
@@ -885,7 +895,7 @@ def front_wall_with_door(x0, x1, z, base, top, color, door_x):
             plate((a + b) / 2, y, z, b - a, hgt, c, .01, 1)
 
 
-def shop(name, cx, z_front, w, d, wall, trim, roof_color, door_dx=0.0, floors=1.0, sign=None, sheets=False, shutters=None, chimney_at=None):
+def shop(name, cx, z_front, w, d, wall, trim, roof_color, door_dx=0.0, floors=1.0, sign=None, sheets=False, shutters=None, chimney_at=None, front_windows=True):
     """A timber shop facing the water (+z): weatherboard walls, a real doorway, windows, a gabled roof."""
     base = VILLAGE_Y
     x0, x1 = cx - w / 2, cx + w / 2
@@ -911,12 +921,12 @@ def shop(name, cx, z_front, w, d, wall, trim, roof_color, door_dx=0.0, floors=1.
     # Windows either side of the door, and one or two in each side wall.
     for wx in (x0 + (door_x - DOOR_W / 2 - x0) / 2, door_x + DOOR_W / 2 + (x1 - door_x - DOOR_W / 2) / 2):
         if abs(wx - door_x) > 1.4 and x0 + .8 < wx < x1 - .8:
-            window(wx, base + 1.45, z1, 1.15, 1.15, trim, shutters)
+            (window if front_windows else lambda *a: unseen(window, *a))(wx, base + 1.45, z1, 1.15, 1.15, trim, shutters)
     for side, x in ((-1, x0), (1, x1)):
         window_side(x, base + 1.5, (z0 + z1) / 2, .9, 1.05, trim, side)
     if floors > 1.2:
         for wx in (cx - w / 4, cx + w / 4):
-            window(wx, base + 2.75 + 1.2, z1, .9, 1.0, trim, shutters)
+            (window if front_windows else lambda *a: unseen(window, *a))(wx, base + 2.75 + 1.2, z1, .9, 1.0, trim, shutters)
     ridge, zm = roof(x0, x1, z0, z1, top, d * .42, roof_color, sheets)
     gable_ends(x0, x1, z0, z1, top, ridge, wall)
     if chimney_at is not None:
@@ -1078,7 +1088,7 @@ def shack():
 
 
 def lure_shop():
-    x0, x1, z0, z1, top = shop('lures', -24.0, 36.0, 7.2, 6.0, 'a8473a', 'f3e6c8', '4f5d63', door_dx=.0, sign=('LURES', '2f4950'), shutters='2f5d55', chimney_at=-25.8)
+    x0, x1, z0, z1, top = shop('lures', -24.0, 36.0, 7.2, 6.0, 'a8473a', 'f3e6c8', '4f5d63', door_dx=.0, sign=('LURES', '2b3f47'), shutters='2f5d55', chimney_at=-25.8)
     awning(x0 + .3, x1 - .3, z1 + .02, VILLAGE_Y + 2.55, 'f3efe6', '3f6f8a')
     window_box(x0 + 1.6, VILLAGE_Y + .75, z1)
     window_box(x1 - 1.6, VILLAGE_Y + .75, z1)
@@ -1115,7 +1125,7 @@ def fish_house():
     for x in (x0 + .2, x1 - .2):
         m.limb((x, base, z1 + 1.9), (x, top - .55, z1 + 1.9), .07, .07, 'e9e2cf', 5)
         solid(x, z1 + 1.9, .1, .1, True, top)
-    box((cx, top - .3, z1 + .45), (3.4, .6, .08), '2f4950')
+    box((cx, top - .3, z1 + .45), (3.4, .6, .08), '2b3f47')
     box((cx, top - .3, z1 + .41), (3.55, .72, .04), 'f3efe6')
     spots['fishhouse_sign'] = [cx, round(top - .3, 3), round(z1 + .5, 3)]
     # The bench on the left: a thick chopping board on a steel-legged table, a bucket and a hose.
@@ -1191,12 +1201,27 @@ def pet_shop():
 
 def boat_shop():
     """A tall boat shed: big doors standing half open on a boat inside, a person door, and the slipway beside it."""
-    x0, x1, z0, z1, top = shop('boats', 35.5, 35.0, 12.0, 9.0, 'd9cfb7', '3f5f4a', '5c6e72', door_dx=-4.0, floors=1.55, sign=('BOATS', '3f5f4a'), sheets=True)
+    x0, x1, z0, z1, top = shop('boats', 35.5, 35.0, 12.0, 9.0, 'd9cfb7', '3f5f4a', '5c6e72', door_dx=-4.0, floors=1.55, sign=('BOATS', '3f5f4a'), sheets=True, front_windows=False)
     # The big doors: two leaves on a rail, one slid aside, showing the dark shed and a hull on its cradle.
     gx = 36.8
     box((gx, VILLAGE_Y + 1.9, z1 + .02), (4.6, 3.6, .04), '2a2420', 0)
-    box((gx - .4, VILLAGE_Y + 1.0, z1 - .2), (3.2, .8, .9), '3f6b6a', .02)
-    box((gx - .4, VILLAGE_Y + .45, z1 - .2), (2.6, .4, .4), '6b4f3a')
+    unseen(box, (gx - .4, VILLAGE_Y + 1.0, z1 - .2), (3.2, .8, .9), '3f6b6a', .02)
+    unseen(box, (gx - .4, VILLAGE_Y + .45, z1 - .2), (2.6, .4, .4), '6b4f3a')
+    # A frame round the opening and a sill along its foot (the random stream is put back after, so the trees stay put).
+    saved = rng.getstate()
+    for fx in (gx - 2.35, gx + 2.35):
+        box((fx, VILLAGE_Y + 1.9, z1 + .025), (.16, 3.8, .04), 'efe6d2')
+    box((gx, VILLAGE_Y + 3.78, z1 + .025), (4.86, .16, .04), 'efe6d2')
+    box((gx, VILLAGE_Y + .04, z1 + .1), (4.7, .08, .2), '8f8a80')
+    # In the gloom through the open half: the stern of a boat on its cradle, and a lantern on a hook.
+    bx, bz = gx + 1.15, z1 + .045
+    quad([(bx - .55, VILLAGE_Y + .55, bz), (bx + .55, VILLAGE_Y + .55, bz), (bx + .85, VILLAGE_Y + 1.35, bz), (bx - .85, VILLAGE_Y + 1.35, bz)], '2c4846', (0, 0, 1), 0)
+    quad([(bx - .9, VILLAGE_Y + 1.35, bz + .005), (bx + .9, VILLAGE_Y + 1.35, bz + .005), (bx + .9, VILLAGE_Y + 1.45, bz + .005), (bx - .9, VILLAGE_Y + 1.45, bz + .005)], '8a6a4a', (0, 0, 1), 0)
+    for dx in (-.5, .5):
+        quad([(bx + dx - .08, VILLAGE_Y + .06, bz), (bx + dx + .08, VILLAGE_Y + .06, bz), (bx + dx + .08, VILLAGE_Y + .6, bz), (bx + dx - .08, VILLAGE_Y + .6, bz)], '4a3a2c', (0, 0, 1), 0)
+    m.limb((bx - .6, VILLAGE_Y + 3.6, bz + .05), (bx - .6, VILLAGE_Y + 3.15, bz + .05), .015, .015, '30373a', 4)
+    m.stack(bx - .6, VILLAGE_Y + 2.8, bz + .12, [(0, .07, .07), (.05, .1, .1), (.3, .1, .1), (.36, .05, .05)], ['262b2e', 'f0d58f', '262b2e'], 6)
+    rng.setstate(saved)
     for k in range(2):
         lx = gx - 1.15 + k * 4.6
         box((lx, VILLAGE_Y + 1.9, z1 + .1), (2.3, 3.7, .1), '3f5f4a')
@@ -1318,7 +1343,7 @@ def lane_life():
         m.stack(sx - .45 + k * .45, y + .95, sz, [(0, .14, .14), (.18, .14, .14), (.2, .1, .1)], [rng.choice(['b8463c', '3f6f8a', 'e8c35a']), 'c9c9c0'], 8)
     solid(sx, sz, .75, .4, False, y + 1)
     # Lamps along the lane.
-    for x in (-36.0, -12.6, 2.0, 15.2, 28.5):
+    for x in (-36.0, -17.0, 2.0, 15.2, 28.5):
         lamp_post(x, 37.0, y)
     # A bicycle leaning on the clothing shop, a cat's dish on the pet shop step.
     bx, bz = 2.6, 36.6

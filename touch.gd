@@ -73,6 +73,8 @@ func layout() -> Array:
 	if playing and game.walking and game.inside == "" and game.phase == game.Phase.SAIL:
 		out.append(["space", "Jump", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62
+		out.append(["sprint", "Sprint: on" if game.sprint_on else "Sprint", Rect2(right - 130, y - 52, 130, 52)])
+		y -= 62
 	return out
 
 func stick_zone() -> Rect2:
@@ -98,6 +100,9 @@ func _input(event: InputEvent) -> void:
 
 func touch_down(finger: int, p: Vector2) -> void:
 	var b := button_at(p) if not hud.title_open else ""
+	if b == "sprint":
+		game.sprint_on = not game.sprint_on
+		return
 	if b != "":
 		pressed_button = b
 		send_key(b)
@@ -232,7 +237,7 @@ func _draw() -> void:
 		draw_arc(knob, KNOB_RADIUS, 0, TAU, 48, GOLD, 2, true)
 	for b in buttons:
 		var r: Rect2 = b[2]
-		var on: bool = pressed_button == b[0]
+		var on: bool = pressed_button == b[0] or (b[0] == "sprint" and game.sprint_on)
 		panel(r, GOLD, 12)
 		panel(r.grow(-3), Color("#284d4b") if on else INK, 10)
 		var px := 22 if r.size.y >= 60 else 18
