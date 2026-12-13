@@ -183,6 +183,9 @@ BRIDGES = [(-9.1, -14.1), (-52, 25)]
 # The pond on the hilltop in the woods, where the creek begins: centre and radius of open water.
 POND = (-6.0, -33.0, 4.8)
 BRIDGE_DECKS = []
+# The slipway beside the boat shop: its footprint and the depth its foot reaches.
+SLIP_X0, SLIP_X1, SLIP_Z0, SLIP_Z1 = 48.5, 54.0, 37.0, 62.0
+SLIP_Y1 = -2.4
 
 
 def seg_dist(px, pz, a, b):
@@ -298,6 +301,13 @@ def raw_height(x, z):
             cd, where = line_dist(x, z, CREEK)
             outlet = (1 - ss(1.4, 3.4, cd)) * (1 - ss(5, 8, where))
             h = lerp(shore, min(shore, h), outlet)
+    # The slipway runs out on a spit of land: the ground either side rises to the ramp's edge until the ramp
+    # goes under the water, so there's no gap of sea between the ramp and the shore.
+    if SLIP_X0 - 7 < x < SLIP_X1 + 7 and SLIP_Z0 - 1 < z < SLIP_Z1:
+        ramp_y = lerp(VILLAGE_Y, SLIP_Y1, max(0.0, (z - SLIP_Z0) / (SLIP_Z1 - SLIP_Z0)))
+        side = max(SLIP_X0 - x, x - SLIP_X1, 0.0)
+        fade = (1 - ss(2.5, 6.5, side)) * (1 - ss(-.2, -1.6, ramp_y))
+        h = max(h, lerp(h, ramp_y - .06, fade))
     return h
 
 
@@ -1003,8 +1013,6 @@ def window_box(x, y, z, w=1.2):
 # ---------------------------------------------------------------- the wharf village
 BOARD_X0, BOARD_X1, BOARD_Z0, BOARD_Z1 = -36.0, 46.0, 41.8, 46.5
 JETTY_X0, JETTY_X1, JETTY_Z1 = -2.6, .6, 67.0
-SLIP_X0, SLIP_X1, SLIP_Z0, SLIP_Z1 = 48.5, 54.0, 37.0, 62.0
-SLIP_Y1 = -2.4
 
 
 def wharf():
@@ -1253,12 +1261,8 @@ def boat_shop():
         box((fx, VILLAGE_Y + 1.9, z1 + .025), (.16, 3.8, .04), 'efe6d2')
     box((gx, VILLAGE_Y + 3.78, z1 + .025), (4.86, .16, .04), 'efe6d2')
     box((gx, VILLAGE_Y + .04, z1 + .1), (4.7, .08, .2), '8f8a80')
-    # In the gloom through the open half: the stern of a boat on its cradle, and a lantern on a hook.
+    # In the gloom through the open half: a lantern on a hook (the doorway itself kept clear).
     bx, bz = gx + 1.15, z1 + .045
-    quad([(bx - .55, VILLAGE_Y + .55, bz), (bx + .55, VILLAGE_Y + .55, bz), (bx + .85, VILLAGE_Y + 1.35, bz), (bx - .85, VILLAGE_Y + 1.35, bz)], '2c4846', (0, 0, 1), 0)
-    quad([(bx - .9, VILLAGE_Y + 1.35, bz + .005), (bx + .9, VILLAGE_Y + 1.35, bz + .005), (bx + .9, VILLAGE_Y + 1.45, bz + .005), (bx - .9, VILLAGE_Y + 1.45, bz + .005)], '8a6a4a', (0, 0, 1), 0)
-    for dx in (-.5, .5):
-        quad([(bx + dx - .08, VILLAGE_Y + .06, bz), (bx + dx + .08, VILLAGE_Y + .06, bz), (bx + dx + .08, VILLAGE_Y + .6, bz), (bx + dx - .08, VILLAGE_Y + .6, bz)], '4a3a2c', (0, 0, 1), 0)
     m.limb((bx - .6, VILLAGE_Y + 3.6, bz + .05), (bx - .6, VILLAGE_Y + 3.15, bz + .05), .015, .015, '30373a', 4)
     m.stack(bx - .6, VILLAGE_Y + 2.8, bz + .12, [(0, .07, .07), (.05, .1, .1), (.3, .1, .1), (.36, .05, .05)], ['262b2e', 'f0d58f', '262b2e'], 6)
     rng.setstate(saved)
