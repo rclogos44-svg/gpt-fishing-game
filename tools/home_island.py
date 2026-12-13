@@ -303,9 +303,10 @@ def raw_height(x, z):
             h = lerp(shore, min(shore, h), outlet)
     # The slipway runs out on a spit of land: the ground either side rises to the ramp's edge until the ramp
     # goes under the water, so there's no gap of sea between the ramp and the shore.
-    if SLIP_X0 - 7 < x < SLIP_X1 + 7 and SLIP_Z0 - 1 < z < SLIP_Z1:
+    if 38.0 < x < SLIP_X1 + 7 and SLIP_Z0 - 1 < z < SLIP_Z1:
         ramp_y = lerp(VILLAGE_Y, SLIP_Y1, max(0.0, (z - SLIP_Z0) / (SLIP_Z1 - SLIP_Z0)))
-        side = max(SLIP_X0 - x, x - SLIP_X1, 0.0)
+        # West of the ramp the land reaches all the way over to the boardwalk's end, so no inlet is left between.
+        side = max(45.0 - x, x - SLIP_X1, 0.0)
         fade = (1 - ss(2.5, 6.5, side)) * (1 - ss(-.2, -1.6, ramp_y))
         h = max(h, lerp(h, ramp_y - .06, fade))
     return h

@@ -21,6 +21,7 @@ const VIEWS := [
 	["signs_east", Vector3(26, 4.5, 45), Vector3(34, 3, 36)],
 	["jetty_arch", Vector3(-1, 4, 56), Vector3(-1, 3, 44)],
 	["post_bridge", Vector3(-1, 7, -9), Vector3(-5, 6, -13)],
+	["slip_west", Vector3(44, 4.5, 33), Vector3(48, 0, 44)],
 	["slip_side", Vector3(60, 5, 36), Vector3(50, 0, 46)],
 	["slip_sea", Vector3(51, 4, 70), Vector3(51, 0, 42)],
 	["behind_lane", Vector3(-1, 4.5, 20), Vector3(-1, 2.5, 36)],
