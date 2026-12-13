@@ -9,7 +9,8 @@ rebuild galaxy.html, and push.
 ## Playtest
 `tools/playtest/run.sh [out_dir] [parts...]` plays the home island on a virtual screen (tools/playtest/play.gd): fixed views
 (wharf by day, dusk and night, jetty, beach, lookout, woods, slipway, sea cave and rocky point by boat), then scripted controls:
-walking and jumping, the hotbar (cooler, rod, map, backpack), casting, a bite, the reel and the fish going into the cooler,
+walking, jumping (also while running), the hotbar (rod, which toggles to empty hands; map; backpack), casting, a bite, the reel
+and the fish going into the cooler, pond and creek fishing (freshwater fish only), crossing the footbridge, the name labels,
 the journal, every shop (buying a lure and a paint, the pet and clothes cards), the shack, the fish house bench and selling,
 buying a boat and its tow-truck launch, boarding, sailing and docking, and touch. It prints only problems plus PASS or FAIL.
 Parts: views walking hotbar fishing shops shack bench boat touch (default all; the full run takes about 4 minutes).
@@ -21,9 +22,9 @@ Code: `main.gd` (the game: walking, boat, doors, shops, fishing, saving), `world
 (fish, lures with Grip, colours with Luck), `circle_reel.gd` (the reeling minigame: keep it unchanged).
 Models are built in code: `tools/home_island.py` (the home island, its buildings, `home_island_map.json` for walking),
 `tools/island_shops.py` (boat, pet and clothes shop rooms, lures, paint jars, pets, clothes, the truck and trailer),
-`tools/tackle_shop.py` (the lure shop's room), `tools/sea_life.py` (newer fish), `tools/fleet.py` (boats, coolers, knife),
+`tools/tackle_shop.py` (the lure shop's room), `tools/sea_life.py` (newer fish), `tools/freshwater.py` (creek and pond fish), `tools/fleet.py` (boats, coolers, knife),
 `tools/townsfolk.py` (people); `tools/model_bay.py` holds the shared Model class (don't run it: it rewrites many glbs).
-Then `tools/item_portraits.py` for fish pictures. The old Brindlemouth town and isles are in git history before the island restart.
+Then `tools/item_portraits.py [names]` for fish pictures. The old Brindlemouth town and isles are in git history before the island restart.
 It needs Godot 4.7 (set `GODOT`) and xvfb. After changing a model, run `godot --headless --path . --import` first:
 the playtest runs the game directly and would otherwise use the old import.
 

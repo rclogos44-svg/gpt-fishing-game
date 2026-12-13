@@ -2,35 +2,36 @@ extends RefCounted
 # Every fish in the waters round the home island: names, models, how rare, what they sell for, how they fight, how big
 # they grow, where they live and which lures bring them. Also the lures and colours for the rig.
 
-const KEYS = ["sprat","wrasse","bass","mackerel","bream","grouper","moonfin","sunscale","ray","conger","catshark","gurnard","dory","cod","monkfish","sea_snake","octopus","blue_shark","hammerhead","sunfish","tuna","giant_squid"]
-const NAMES = ["Silver sprat","Copper wrasse","Lantern bass","Blue mackerel","Coral bream","Reef grouper","Velvet moonfin","Gilded sunscale","Thornback ray","Conger eel","Spotted catshark","Red gurnard","John dory","Harbour cod","Monkfish","Banded sea snake","Common octopus","Blue shark","Hammerhead shark","Ocean sunfish","Giant bluefin tuna","Giant squid"]
+const KEYS = ["sprat","wrasse","bass","mackerel","bream","grouper","moonfin","sunscale","ray","conger","catshark","gurnard","dory","cod","monkfish","sea_snake","octopus","blue_shark","hammerhead","sunfish","tuna","giant_squid","minnow","perch","brown_trout","rainbow_trout","carp","golden_orfe","pike"]
+const NAMES = ["Silver sprat","Copper wrasse","Lantern bass","Blue mackerel","Coral bream","Reef grouper","Velvet moonfin","Gilded sunscale","Thornback ray","Conger eel","Spotted catshark","Red gurnard","John dory","Harbour cod","Monkfish","Banded sea snake","Common octopus","Blue shark","Hammerhead shark","Ocean sunfish","Giant bluefin tuna","Giant squid","Stone minnow","Striped perch","Brown trout","Rainbow trout","Common carp","Golden orfe","Northern pike"]
 const GRADES = ["Common","Uncommon","Rare","Legendary","Giant"]
-const RANK = [0,1,2,0,1,2,2,3, 1,1,1,0,2,0,2,2,2,3,3,3, 4,4]
-const PRICE = [5,12,30,7,16,38,46,95, 34,28,22,14,40,18,52,60,48,120,210,160, 420,650]
+const RANK = [0,1,2,0,1,2,2,3, 1,1,1,0,2,0,2,2,2,3,3,3, 4,4, 0,0,1,2,1,2,3]
+const PRICE = [5,12,30,7,16,38,46,95, 34,28,22,14,40,18,52,60,48,120,210,160, 420,650, 4,9,20,34,26,40,90]
 # How hard each one fights, 0 to 1 and past it for the giants: the harder the fight, the narrower the reel bar.
-const FIGHT = [0.0,.2,.45,.1,.25,.6,.55,.8, .45,.5,.4,.15,.5,.3,.65,.7,.6,.85,1.0,.9, 1.3,1.38]
+const FIGHT = [0.0,.2,.45,.1,.25,.6,.55,.8, .45,.5,.4,.15,.5,.3,.65,.7,.6,.85,1.0,.9, 1.3,1.38, 0.0,.15,.35,.45,.5,.35,.75]
 # How big each one is shown (the model's scale): the starter fish stay small, the big ones are big.
-const SIZE = [.5,.62,.78,.6,.66,1.05,.85,.9, .95,1.15,.9,.66,.8,.95,1.15,1.0,.95,1.75,2.0,1.8, 2.3,2.5]
+const SIZE = [.5,.62,.78,.6,.66,1.05,.85,.9, .95,1.15,.9,.66,.8,.95,1.15,1.0,.95,1.75,2.0,1.8, 2.3,2.5, .45,.6,.75,.78,1.0,.75,1.3]
 # A usual one's weight in kilograms; each catch is a little bigger or smaller.
-const KG = [.1,.8,3.0,.6,1.2,9.0,4.0,6.0, 5.0,12.0,2.5,1.0,2.0,6.0,14.0,1.5,4.0,60.0,150.0,400.0, 300.0,250.0]
-const COUNT := 22
+const KG = [.1,.8,3.0,.6,1.2,9.0,4.0,6.0, 5.0,12.0,2.5,1.0,2.0,6.0,14.0,1.5,4.0,60.0,150.0,400.0, 300.0,250.0, .05,.5,1.5,2.0,6.0,1.5,8.0]
+const COUNT := 29
 # Built standing on edge so it lies flat on its side like the rest; it swims turned flat.
 const FLAT = [8]
 const MODELS = [preload("res://assets/sprat.glb"),preload("res://assets/wrasse.glb"),preload("res://assets/bass.glb"),preload("res://assets/mackerel.glb"),preload("res://assets/bream.glb"),preload("res://assets/grouper.glb"),preload("res://assets/moonfin.glb"),preload("res://assets/sunscale.glb"),
 	preload("res://assets/ray.glb"),preload("res://assets/conger.glb"),preload("res://assets/catshark.glb"),preload("res://assets/gurnard.glb"),preload("res://assets/dory.glb"),preload("res://assets/cod.glb"),preload("res://assets/monkfish.glb"),preload("res://assets/sea_snake.glb"),preload("res://assets/octopus.glb"),preload("res://assets/blue_shark.glb"),preload("res://assets/hammerhead.glb"),preload("res://assets/sunfish.glb"),
-	preload("res://assets/tuna.glb"),preload("res://assets/giant_squid.glb")]
+	preload("res://assets/tuna.glb"),preload("res://assets/giant_squid.glb"),
+	preload("res://assets/minnow.glb"),preload("res://assets/perch.glb"),preload("res://assets/brown_trout.glb"),preload("res://assets/rainbow_trout.glb"),preload("res://assets/carp.glb"),preload("res://assets/golden_orfe.glb"),preload("res://assets/pike.glb")]
 # Scaled fish sell for more, and a filleted one more again (all its portions together).
 const SCALED_PRICE := 1.35
 const FILLET_PRICE := 1.9
 # Fish with scales to take off; the rest (skin, rubbery or shark hide) go straight to the knife.
-const SCALY = [0,1,2,3,4,5,6,7,11,12,13]
+const SCALY = [0,1,2,3,4,5,6,7,11,12,13,22,23,24,25,26,27,28]
 const COOLER_ROOM := 16
 
 # Where each fish lives: how often it bites in each kind of water (missing means hardly ever).
 const WATERS = [
-	{"harbour":1.5,"beach":1.0,"rocks":.6,"deep":.5,"creek":.6},
+	{"harbour":1.5,"beach":1.0,"rocks":.6,"deep":.5},
 	{"rocks":2.0,"cliffs":1.2,"harbour":.4},
-	{"harbour":1.0,"rocks":1.0,"creek":1.4,"beach":.6},
+	{"harbour":1.0,"rocks":1.0,"beach":1.2},
 	{"harbour":1.2,"beach":1.0,"deep":1.0,"cliffs":.8},
 	{"rocks":1.2,"beach":.8,"harbour":.6},
 	{"rocks":1.0,"cliffs":1.0,"cave":.8},
@@ -50,13 +51,22 @@ const WATERS = [
 	{"deep":.6},
 	{"deep":.3},
 	{"deep":.3},
+	# Fresh water: the creek and the pond. The last three live only in the pond.
+	{"creek":2.0,"pond":1.5},
+	{"creek":.8,"pond":1.6},
+	{"creek":1.5,"pond":.6},
+	{"creek":1.0,"pond":.8},
+	{"pond":1.5},
+	{"pond":1.0},
+	{"pond":1.0},
 ]
+const FRESH = ["creek", "pond"]
 # How common each one is, before where you fish and what's on the line.
-const BASE = [26,12,5,25,11,4,2,1, 4,3,5,10,2.5,9,2,1.5,2,.8,.35,.5, .4,.4]
+const BASE = [26,12,5,25,11,4,2,1, 4,3,5,10,2.5,9,2,1.5,2,.8,.35,.5, .4,.4, 24,14,7,3,6,2.5,1.2]
 const HINTS = [
 	"Swims in shoals in the harbour. Likes anything shiny.",
 	"Hides among the rocks on the point. Try a fly or a soft crab.",
-	"Feeds where the creek meets the sea, most at night.",
+	"Feeds off the beach and round the harbour, most at night.",
 	"Common all round the island. A spinner or a fly does it.",
 	"Grazes round the rocks. Likes a soft crab.",
 	"Lurks deep by the rocks and cliffs. A heavy jig reaches it.",
@@ -76,6 +86,13 @@ const HINTS = [
 	"Basks in open water far from land.",
 	"A giant of the open sea, by day.",
 	"Rises from the deep only at night.",
+	"Darts in little shoals in the creek and the pond.",
+	"Lurks by the reeds. Stripes down its sides, red fins.",
+	"Holds in the creek's quick water. A fly fools it.",
+	"A bright stripe in the creek, and now and then the pond.",
+	"Only in the pond. Grubs on the bottom: try a soft crab.",
+	"A gold flash in the pond. Rare, and fond of a fly.",
+	"The pond's big hunter. A heavy jig, and luck.",
 ]
 
 # The lures: the first is Grandad's, the rest are sold at the lure shop. Each lure's type brings its own fish
@@ -84,12 +101,12 @@ const LURES = ["Grandad's spinner","Feather fly","Soft crab","Lead jig"]
 const LURE_KEYS = ["lure_spinner","lure_fly","lure_crab","lure_jig"]
 const LURE_PRICE = [0,30,80,160]
 const GRIP = [1.0,1.05,1.1,1.15]
-const LURE_NOTES = ["Brings sprat, mackerel and bass.","Brings mackerel, bream, wrasse and gurnard.","Brings wrasse, bream, rays, gurnard and octopus.","Sinks deep: conger, grouper, cod, catshark, monkfish and sharks."]
+const LURE_NOTES = ["Brings sprat, mackerel and bass; minnow and perch in fresh water.","Brings mackerel, bream, wrasse and gurnard; trout and orfe in fresh water.","Brings wrasse, bream, rays, gurnard and octopus; carp in the pond.","Sinks deep: conger, grouper, cod, catshark, monkfish, sharks; pike in the pond."]
 const LIKES = [
-	{0:2.0,3:2.0,2:1.6,13:.6,12:.6,7:.8},
-	{3:1.8,0:1.2,4:1.6,1:1.6,11:1.4,2:.8,6:.8},
-	{1:1.6,4:1.6,8:2.0,11:1.6,16:2.0,12:1.2,13:1.0,15:1.0,7:1.0},
-	{9:2.0,5:2.0,13:1.6,10:1.8,14:2.0,15:1.2,17:2.0,18:2.0,19:1.6,20:2.0,21:2.0,6:1.2},
+	{0:2.0,3:2.0,2:1.6,13:.6,12:.6,7:.8, 22:1.8,23:1.6,24:1.0,25:1.0,28:.6},
+	{3:1.8,0:1.2,4:1.6,1:1.6,11:1.4,2:.8,6:.8, 22:1.4,24:2.0,25:2.0,27:1.8},
+	{1:1.6,4:1.6,8:2.0,11:1.6,16:2.0,12:1.2,13:1.0,15:1.0,7:1.0, 23:1.2,26:2.0,22:.6},
+	{9:2.0,5:2.0,13:1.6,10:1.8,14:2.0,15:1.2,17:2.0,18:2.0,19:1.6,20:2.0,21:2.0,6:1.2, 28:2.0,23:1.0,26:.8},
 ]
 # Colours and finishes for the second slot: each adds Luck, which brings the rarer fish more often.
 const COLOURS = ["Plain","Silver","Red","Glow"]
@@ -104,6 +121,9 @@ static func roll(waters: String, night: bool, lure: int, colour: int) -> int:
 	var luck: float = LUCK[clampi(colour, 0, LUCK.size() - 1)]
 	for i in COUNT:
 		var w: float = BASE[i] * float(WATERS[i].get(waters, .04)) * float(likes.get(i, .3))
+		# Sea fish never in fresh water, freshwater fish never in the sea.
+		if (waters in FRESH) != (i >= 22): w = 0.0
+		if not WATERS[i].has(waters) and waters in FRESH: w = 0.0
 		if night and i in [2, 6, 9, 16]: w *= 2.5
 		if i == 20 and night: w *= .2
 		if i == 21 and not night: w = 0.0

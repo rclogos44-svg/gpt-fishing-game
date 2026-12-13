@@ -23,6 +23,8 @@ static var creek: PackedVector2Array = PackedVector2Array()
 static var bridges: Array = []
 static var lamps: Array = []
 static var cave: Dictionary = {}
+# The pond: [x, z, radius, water level].
+static var pond: Array = []
 static var coast := PackedFloat32Array()
 static var center := Vector2.ZERO
 static var loaded := false
@@ -48,6 +50,7 @@ static func load_map() -> void:
 	cave = d.cave
 	for p in d.creek: creek.append(Vector2(p[0], p[1]))
 	bridges = d.bridges
+	pond = d.pond
 	for r in d.coast: coast.append(float(r))
 	center = Vector2(d.center[0], d.center[1])
 	# Blockers in a coarse grid so each step checks only the few nearby.
@@ -108,9 +111,17 @@ static func creek_distance(x: float, z: float) -> float:
 		best = minf(best, p.distance_to(Geometry2D.get_closest_point_to_segment(p, creek[k], creek[k + 1])))
 	return best
 
+# A footbridge deck: [x, deck height at the banks, z, crossing direction x, z]. The deck arches over the water
+# between the banks (3 m each way from the middle) and slopes down to the ground over the next 1.2 m.
+static func bridge_local(x: float, z: float, b: Array) -> Vector2:
+	var rel := Vector2(x - float(b[0]), z - float(b[2]))
+	var across := Vector2(float(b[3]), float(b[4]))
+	return Vector2(rel.dot(across), rel.dot(Vector2(-across.y, across.x)))
+
 static func on_bridge(x: float, z: float) -> bool:
 	for b in bridges:
-		if Vector2(x, z).distance_to(Vector2(b[0], b[2])) < 3.4: return true
+		var q := bridge_local(x, z, b)
+		if absf(q.x) < 4.2 and absf(q.y) < .75: return true
 	return false
 
 static func blocked(x: float, z: float, feet := 0.0) -> bool:
@@ -138,22 +149,35 @@ static func ground(x: float, z: float) -> float:
 	if h < .06: return -1
 	if in_cave(x, z, 1.0): return -1
 	if creek_distance(x, z) < 1.75 and not on_bridge(x, z): return -1
+	if in_pond(x, z, .9): return -1
 	# Too steep to stand on.
 	var dx := terrain(x + .35, z) - terrain(x - .35, z)
 	var dz := terrain(x, z + .35) - terrain(x, z - .35)
 	if Vector2(dx, dz).length() / .7 > MAX_SLOPE: return -1
 	if blocked(x, z, h): return -1
-	if on_bridge(x, z) and creek_distance(x, z) < 3.2:
+	if on_bridge(x, z):
 		return bridge_height(x, z)
 	return h
 
 static func bridge_height(x: float, z: float) -> float:
 	for b in bridges:
-		var d := Vector2(x, z).distance_to(Vector2(b[0], b[2]))
-		if d < 3.4:
-			var t := clampf(d / 3.0, 0, 1)
-			return maxf(terrain(x, z), float(b[1]) + .25 * (1 - t * t))
+		var q := bridge_local(x, z, b)
+		if absf(q.x) < 4.2 and absf(q.y) < .75:
+			var t := absf(q.x) / 3.0
+			if t <= 1.0: return float(b[1]) + .25 * (1 - t * t)
+			return maxf(terrain(x, z), lerpf(float(b[1]), terrain(x, z) + .06, minf(1.0, (t - 1.0) / .4)))
 	return terrain(x, z)
+
+static func in_pond(x: float, z: float, grow := 0.0) -> bool:
+	return Vector2(x - float(pond[0]), z - float(pond[1])).length() < float(pond[2]) + grow
+
+# The height of the water you'd see at (x, z): the sea, the pond, or the creek's bed; else the ground.
+static func surface(x: float, z: float) -> float:
+	if in_pond(x, z, .3): return float(pond[3])
+	var h := terrain(x, z)
+	if h < 0.0 or in_cave(x, z): return 0.0
+	if creek_distance(x, z) < 1.3: return h + .3
+	return h
 
 # Open sea a boat can float in, with this much room round it.
 static func water(x: float, z: float, clearance := 0.0) -> bool:
@@ -170,11 +194,12 @@ static func water(x: float, z: float, clearance := 0.0) -> bool:
 			if terrain(x + cos(a) * clearance, z + sin(a) * clearance) > -.3 and not in_cave(x + cos(a) * clearance, z + sin(a) * clearance, -.4): return false
 	return true
 
-# Water a float can land in: the sea, or the creek.
+# Water a float can land in: the sea, the creek or the pond.
 static func castable(x: float, z: float) -> bool:
 	if deck_at(x, z) > -50: return false
 	if in_cave(x, z, -.4): return true
 	if terrain(x, z) < -.1: return true
+	if in_pond(x, z, .3): return true
 	return creek_distance(x, z) < 1.3 and terrain(x, z) < 6
 
 # Bearing-based inland distance (positive on land), from the coastline the model was built round.
@@ -195,6 +220,7 @@ static func bearing(x: float, z: float) -> float:
 # Which kind of water a cast lands in, for which fish come: harbour, beach, rocks, cliffs, cave, creek or deep.
 static func waters(p: Vector3) -> String:
 	if in_cave(p.x, p.z, 1.5): return "cave"
+	if in_pond(p.x, p.z, 1.0): return "pond"
 	if terrain(p.x, p.z) > -.1 and creek_distance(p.x, p.z) < 2.0: return "creek"
 	var off := -inland(p.x, p.z)
 	if off > 34: return "deep"
@@ -205,4 +231,4 @@ static func waters(p: Vector3) -> String:
 	return "rocks"
 
 static func waters_name(kind: String) -> String:
-	return {"harbour": "The harbour", "beach": "Off the beach", "rocks": "The rocky point", "cliffs": "Under the cliffs", "cave": "The sea cave", "creek": "The creek", "deep": "Open water"}.get(kind, "")
+	return {"harbour": "The harbour", "beach": "Off the beach", "rocks": "The rocky point", "cliffs": "Under the cliffs", "cave": "The sea cave", "creek": "The creek", "pond": "The pond", "deep": "Open water"}.get(kind, "")

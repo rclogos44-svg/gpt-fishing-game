@@ -148,6 +148,27 @@ func walking() -> void:
 	check(up, "Space on foot should jump")
 	await wait(1.2)
 	check(not game.airborne, "a jump should come back down")
+	# Running and jumping together.
+	await place(game.Map.spot("start") + Vector3(-6, 0, 0), PI * .5, -PI * .5)
+	Input.action_press("ui_left")
+	Input.action_press("ui_up")
+	var shift := InputEventKey.new()
+	shift.keycode = KEY_SHIFT
+	shift.pressed = true
+	Input.parse_input_event(shift)
+	await wait(.6)
+	Engine.time_scale = .2
+	await key(KEY_SPACE)
+	var running_jump: bool = game.airborne and game.running
+	await frames(2)
+	await shot("run_jump")
+	Engine.time_scale = 1.0
+	shift.pressed = false
+	Input.parse_input_event(shift)
+	Input.action_release("ui_left")
+	Input.action_release("ui_up")
+	check(running_jump, "Space while running should jump")
+	await wait(1.0)
 	# Off the wharf and into the sea is not allowed.
 	await place(game.Map.spot("start") + Vector3(0, 0, 4.5), 0.0, PI)
 	await hold_key("ui_up", 2.0)
@@ -156,19 +177,21 @@ func walking() -> void:
 # ---------------------------------------------------------------- hotbar and panels
 func hotbar() -> void:
 	await place(game.Map.spot("start"), PI)
+	if game.active_slot != game.Slot.ROD: await key(KEY_1)
+	check(game.active_slot == game.Slot.ROD and game.rod.visible and not game.carried_cooler.visible, "slot 1 should take the rod out")
 	await key(KEY_1)
-	check(game.active_slot == game.Slot.COOLER and game.carried_cooler.visible and not game.rod.visible, "slot 1 should carry the cooler")
+	check(game.active_slot == game.Slot.NONE and not game.rod.visible, "slot 1 again should put the rod away")
 	await frames(10)
-	await shot("carry_cooler")
+	await shot("empty_hands")
+	await click(game.hud.slot_rect(0).get_center())
+	check(game.active_slot == game.Slot.ROD and game.rod.visible, "clicking the rod slot should take the rod out again")
 	await key(KEY_2)
-	check(game.active_slot == game.Slot.ROD and game.rod.visible and not game.carried_cooler.visible, "slot 2 should take the rod out")
-	await key(KEY_3)
-	check(game.hud.panel == "map", "slot 3 should open the map")
+	check(game.hud.panel == "map", "slot 2 should open the map")
 	await frames(5)
 	await shot("map")
-	await key(KEY_3)
-	check(game.hud.panel == "", "slot 3 again should close the map")
-	await click(game.hud.slot_rect(3).get_center())
+	await key(KEY_2)
+	check(game.hud.panel == "", "slot 2 again should close the map")
+	await click(game.hud.slot_rect(2).get_center())
 	check(game.hud.panel == "backpack", "clicking the bag should open the backpack")
 	await frames(5)
 	await shot("backpack")
@@ -182,10 +205,7 @@ func hotbar() -> void:
 	await shot("journal")
 	await key(KEY_ESCAPE)
 	check(game.hud.panel == "", "Esc should close the journal")
-	# The cooler can't be opened: clicking its slot only takes it in hand.
-	await click(game.hud.slot_rect(0).get_center())
-	check(game.hud.panel == "" and game.active_slot == game.Slot.COOLER, "the cooler slot shouldn't open anything")
-	await key(KEY_2)
+	check(not game.carried_cooler.visible, "the cooler is never carried in your hands")
 
 func find_hit(what: String) -> Rect2:
 	for hit in game.hud.hits:
@@ -197,7 +217,7 @@ func fishing() -> void:
 	game.day_minutes = 600.0
 	var end: Vector3 = game.Map.spot("jetty_board") + Vector3(-.4, 0, 3.0)
 	await place(end, 0.0, PI, -.12)
-	await key(KEY_2)
+	if game.active_slot != game.Slot.ROD: await key(KEY_1)
 	var load_before: int = game.cooler_load()
 	Engine.time_scale = .2
 	await click(screen(end + Vector3(-4.5, -1.8, 2.0)))
@@ -237,12 +257,41 @@ func fishing() -> void:
 	game.reel.active = false
 	game.lure = 0
 	game.lures_owned[3] = false
+	# Fresh water: the pond and the creek give only freshwater fish, and the pond has three of its own.
+	var pond: Array = game.Map.pond
+	await place(Vector3(pond[0] - pond[2] - 1.4, 0, pond[1]), PI * .5, -PI * .5, -.1)
+	await frames(10)
+	await shot("pond")
+	await click(screen(Vector3(pond[0] - 1.0, pond[3], pond[1] + .5)))
+	check(game.phase == game.Phase.CAST and game.Map.waters(game.cast_at) == "pond", "a click on the pond should cast into it")
+	await wait(1.3)
+	await shot("pond_float")
+	game.finish("")
+	var pond_kinds := {}
+	var creek_kinds := {}
+	for i in 400:
+		pond_kinds[game.Catalog.roll("pond", false, i % 4, 0)] = true
+		creek_kinds[game.Catalog.roll("creek", false, i % 4, 0)] = true
+	check(pond_kinds.keys().all(func(k): return k >= 22) and creek_kinds.keys().all(func(k): return k >= 22), "fresh water should give only freshwater fish")
+	check(pond_kinds.has(26) and pond_kinds.has(28) and not creek_kinds.has(26) and not creek_kinds.has(27) and not creek_kinds.has(28), "carp, orfe and pike only in the pond (pond %s, creek %s)" % [pond_kinds.keys(), creek_kinds.keys()])
+	# The footbridge: walk across it and stay on the deck, above the water.
+	var b: Array = game.Map.bridges[0]
+	var across := Vector3(b[3], 0, b[4])
+	await place(Vector3(b[0], 0, b[2]) - across * 4.6, atan2(across.x, across.z), atan2(across.x, across.z) + PI)
+	var lowest := 99.0
+	Input.action_press("ui_up")
+	for i in 12:
+		await wait(.25)
+		if Vector2(game.walker.position.x - b[0], game.walker.position.z - b[2]).length() < 1.0: lowest = minf(lowest, game.walker.position.y)
+	Input.action_release("ui_up")
+	await shot("bridge_cross")
+	check(lowest < 90 and lowest > float(b[1]), "walking over the footbridge should keep you on its deck (lowest %.2f)" % lowest)
 	# Many more casts, sped up, to see what comes from each water.
 	var seen := {}
 	for w in ["harbour", "beach", "rocks", "cliffs", "cave", "creek", "deep"]:
 		for i in 60: seen[game.Catalog.roll(w, false, 0, 0)] = true
 	check(seen.size() >= 6, "the plain spinner should find several kinds round the island (%d)" % seen.size())
-	await key(KEY_4)
+	await key(KEY_3)
 	await frames(4)
 	await shot("backpack_fish")
 	await key(KEY_ESCAPE)
@@ -310,7 +359,7 @@ func shops() -> void:
 		await shot("shop_boats")
 		await leave()
 	# The backpack switches lures you own.
-	await key(KEY_4)
+	await key(KEY_3)
 	await click(find_hit("lure:0").get_center())
 	check(game.lure == 0, "clicking the spinner in the backpack should put it on")
 	await click(find_hit("lure:1").get_center())
@@ -396,6 +445,11 @@ func boat() -> void:
 # ---------------------------------------------------------------- touch
 func touch() -> void:
 	await place(game.Map.spot("start"), PI)
+	# Shops and landmarks show their names as you come near.
+	game.ui_tick = 0
+	await frames(3)
+	var near_tags: Array = game.world.tags.filter(func(l): return l.visible)
+	check(near_tags.size() >= 3, "names should float over the shops near the wharf (%d shown)" % near_tags.size())
 	var t := InputEventScreenTouch.new()
 	t.index = 0
 	t.position = Vector2(900, 200)

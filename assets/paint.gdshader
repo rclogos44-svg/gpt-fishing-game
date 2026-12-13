@@ -49,6 +49,11 @@ mat3 rotate_onto(vec3 a,vec3 b){
 	mat3 k=mat3(vec3(0.,v.z,-v.y),vec3(-v.z,0.,v.x),vec3(v.y,-v.x,0.));
 	return mat3(1.)+k+k*k*(1./(1.+c));
 }
+float seg_dist(vec3 p,vec3 a,vec3 b){
+	vec3 ab=b-a;
+	float t=clamp(dot(p-a,ab)/dot(ab,ab),0.,1.);
+	return length(p-a-ab*t);
+}
 vec3 down_swung(float side,float spread,float angle){
 	return normalize(vec3(side*spread,-cos(angle),sin(angle)));
 }
@@ -76,7 +81,14 @@ void vertex(){
 		bool upper=COLOR.a>.4;
 		bool lower=!upper;
 		if(upper||lower){
+			// Which arm: the hands are held close together in front (the left hand reaches just past the middle),
+			// so a forearm vertex belongs to the side whose elbow-to-hand line it is nearest, not the side of x=0.
 			float side=VERTEX.x>0.?1.:-1.;
+			if(lower){
+				float near_r=seg_dist(VERTEX,vec3(.36,.98,.16),vec3(.155,1.08,.40));
+				float near_l=seg_dist(VERTEX,vec3(-.36,.98,.16),vec3(-.055,1.08,.40));
+				side=near_r<near_l?1.:-1.;
+			}
 			vec3 shoulder=vec3(side*.26,1.19,.01);
 			vec3 elbow=vec3(side*.36,.98,.16);
 			vec3 hand=vec3(.05+side*.105,1.08,.40);
@@ -97,7 +109,10 @@ void vertex(){
 	}
 	float pose=max(jump_air,crouch);
 	if(amount>.001 || pose>.001){
-		if(VERTEX.y<.80){
+		// The player's jacket hem (bright, just above the hips) stays with the body: swung with a thigh it showed
+		// as an orange patch on the back of the leg.
+		bool hem=!walking && VERTEX.y>.70 && COLOR.r>.4;
+		if(VERTEX.y<.80 && !hem){
 			bool lead=VERTEX.x>0.;
 			float p=fract(base_phase+(lead?0.:.5));
 			vec2 g=leg_pose(gait(p,run)*amount,lead);
@@ -138,7 +153,7 @@ void fragment(){
 	vec3 shade=mix(vec3(.68,.72,.79),vec3(1.04,1.01,.93),smoothstep(-.33,.89,sun));
 	float stroke=sin(surface_pos.y*32.+1.8*sin(surface_pos.x*4.)+surface_pos.z*4.);
 	float grain=smoothstep(.87,.99,stroke)*.025;
-	vec3 lit=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.36,.49,.67),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
+	vec3 lit=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.44,.56,.74),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
 	// After dark, about half the windows glow warm: the town's dark window glass, picked out by its colour.
 	if(daylight<.6 && distance(pigment,vec3(.184,.286,.314))<.035){
 		vec3 cell=floor(world_pos*vec3(.7,.45,.7));

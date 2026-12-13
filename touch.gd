@@ -127,6 +127,8 @@ func touch_move(finger: int, p: Vector2, relative: Vector2) -> void:
 		pointer_at = p
 		if direct:
 			mouse_motion(p, step)
+			# While fishing a finger both holds the line and turns the camera.
+			if game.phase != game.Phase.SAIL and hud.panel == "" and not game.cleaning.active: look(step)
 		else:
 			if not looking and p.distance_to(pointer_start) > LOOK_START: looking = true
 			if looking: look(step)
@@ -163,7 +165,7 @@ func acts_at_once(p: Vector2) -> bool:
 func look(step: Vector2) -> void:
 	if game.inside != "" or hud.panel != "": return
 	game.view_yaw = wrapf(game.view_yaw - step.x * .006, -PI, PI)
-	game.view_pitch = clampf(game.view_pitch - step.y * .004, -.48, .22)
+	game.view_pitch = clampf(game.view_pitch - step.y * .004, -.3, .25)
 
 func push_stick() -> void:
 	var v := (stick_knob - stick_base) / STICK_RADIUS

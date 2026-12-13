@@ -23,7 +23,8 @@ const SAVE_PATH := "user://island.cfg"
 const OUTDOOR_FAR := 1600.0
 const INDOOR_FAR := 185.0
 # The hotbar: the cooler, the rod and the map are slots; the backpack is a button at the end.
-enum Slot { COOLER, ROD, MAP, BACKPACK }
+# Hotbar: rod, map, backpack. With the rod put away your hands are empty (Slot.NONE).
+enum Slot { NONE, ROD, MAP, BACKPACK }
 enum Phase { SAIL, CAST, WAIT, BITE, REEL, LANDED }
 
 # Walking: the walk cycle follows the ground covered (see paint.gdshader), Shift runs, Space jumps.
@@ -36,7 +37,7 @@ const JUMP_SPEED := 4.3
 const GRAVITY := 15.0
 # The camera, close behind you on foot and a little farther back in a boat.
 const WALK_VIEW := Vector3(0, 3.3, 4.7)
-const WALK_AIM := Vector3(0, 1.35, -2.6)
+const WALK_AIM := Vector3(0, 1.0, -2.6)
 const BOAT_VIEW := Vector3(0, 4.6, 7.8)
 const BOAT_AIM := Vector3(0, 1.3, -3.4)
 const CAST_REACH := 9.5
@@ -244,7 +245,7 @@ func _ready() -> void:
 	for part in walker.find_children("*", "MeshInstance3D", true, false): part.material_override = gait
 	walker.scale = Vector3.ONE * .72
 	carried_cooler = world.painted(preload("res://assets/cooler.glb"))
-	walker.add_child(carried_cooler)
+	walker.get_child(0).add_child(carried_cooler)
 	carried_cooler.scale = Vector3.ONE / .72
 	carried_cooler.position = Vector3(0, .60, .78)
 	rod = cord(walker, "69432c")
@@ -771,12 +772,17 @@ func keep_camera_clear(pivot: Vector3, eye: Vector3, dt: float) -> Vector3:
 func update_camera(dt: float) -> void:
 	if inside != "" or cleaning.active or launching: return
 	if not through_door: frame = frame.lerp(actor().position, 1 - exp(-dt * 5.0))
-	var offset := (WALK_VIEW if walking else BOAT_VIEW) * camera_distance
-	var eye := frame + offset.rotated(Vector3.RIGHT, view_pitch).rotated(Vector3.UP, view_yaw)
-	var aim := frame + (WALK_AIM if walking else BOAT_AIM).rotated(Vector3.UP, view_yaw)
+	# The whole rig turns about your head, so tilting the view never drops you to the bottom of the screen
+	# (behind the hotbar) or lifts the camera high overhead: you stay about two thirds of the way down.
+	var head := Vector3(0, 1.35, 0)
+	var offset := ((WALK_VIEW if walking else BOAT_VIEW) - head) * camera_distance
+	var ahead := (WALK_AIM if walking else BOAT_AIM) - head
+	var eye := frame + head + offset.rotated(Vector3.RIGHT, view_pitch).rotated(Vector3.UP, view_yaw)
+	var aim := frame + head + ahead.rotated(Vector3.RIGHT, view_pitch).rotated(Vector3.UP, view_yaw)
 	if through_door: eye = (frame + Vector3(0, 1.15, 0)).lerp(eye, camera_pull)
 	else: eye = keep_camera_clear(actor().position + Vector3(0, 1.15, 0), eye, dt)
 	eye.y = maxf(eye.y, .6)
+	if inside == "": eye.y = maxf(eye.y, Map.terrain(eye.x, eye.z) + .45)
 	camera.position = eye
 	camera.look_at(aim)
 
@@ -805,16 +811,15 @@ func _input(event: InputEvent) -> void:
 			look_distance += event.relative.length()
 			if look_distance >= 4.0:
 				view_yaw = wrapf(view_yaw - event.relative.x * .006, -PI, PI)
-				view_pitch = clampf(view_pitch - event.relative.y * .004, -.5, .3)
+				view_pitch = clampf(view_pitch - event.relative.y * .004, -.3, .25)
 			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_E:
 				if hud.panel == "": interact()
-			KEY_1: pick_slot(Slot.COOLER)
-			KEY_2: pick_slot(Slot.ROD)
-			KEY_3, KEY_M: pick_slot(Slot.MAP)
-			KEY_4, KEY_B, KEY_TAB, KEY_I: pick_slot(Slot.BACKPACK)
+			KEY_1: pick_slot(Slot.ROD)
+			KEY_2, KEY_M: pick_slot(Slot.MAP)
+			KEY_3, KEY_B, KEY_TAB, KEY_I: pick_slot(Slot.BACKPACK)
 			KEY_J:
 				if phase == Phase.SAIL: hud.panel = "" if hud.panel == "journal" else "journal"
 			KEY_ESCAPE:
@@ -845,7 +850,7 @@ func _input(event: InputEvent) -> void:
 			if active_slot != Slot.ROD:
 				pick_slot(Slot.ROD)
 				return
-			var at: Variant = Plane(Vector3.UP, 0).intersects_ray(camera.project_ray_origin(event.position), camera.project_ray_normal(event.position))
+			var at: Variant = aim_at(event.position)
 			if at is Vector3 and Vector2(actor().position.x - at.x, actor().position.z - at.z).length() <= CAST_REACH and Map.castable(at.x, at.z) and clear_of_boat(at):
 				aim_point = at
 				aimed = true
@@ -875,8 +880,9 @@ func pick_slot(slot: int) -> void:
 			hud.panel = "" if hud.panel in ["backpack", "journal"] else "backpack"
 		4:
 			hud.panel = "" if hud.panel == "journal" else "journal"
-		_:
-			active_slot = slot
+		Slot.ROD:
+			# The rod slot toggles: tap it again to put the rod away and walk empty-handed.
+			active_slot = Slot.NONE if active_slot == Slot.ROD else Slot.ROD
 			hud.panel = ""
 	ui_tick = 0
 
@@ -934,7 +940,9 @@ func stride(delta: Vector3) -> bool:
 		if y - (walker.position.y) > STEP_UP: return false
 		ground_y = y
 		jump_h = walker.position.y - y
-		if jump_h <= 0: touch_down()
+		# Only land on the way down: just after take-off you're still level with the ground.
+		if jump_h <= 0 and jump_v <= 0: touch_down()
+		jump_h = maxf(jump_h, 0.0)
 		walker.position = Vector3(p.x, ground_y + jump_h, p.z)
 		return true
 	if y - walker.position.y > STEP_UP: return false
@@ -983,7 +991,7 @@ func animate_gait(dt: float) -> void:
 	air_pose = move_toward(air_pose, 1.0 if airborne and jump_h > .05 else 0.0, dt * 9.0)
 	land_crouch = move_toward(land_crouch, 0.0, dt * 6.0)
 	var crouch := sin(PI * land_crouch) * .8 if land_crouch > 0 else 0.0
-	var free := walking and (inside != "" or (active_slot != Slot.COOLER and not rod.visible))
+	var free := walking and (inside != "" or not rod.visible)
 	arms_free = move_toward(arms_free, 1.0 if free else 0.0, dt * 6.0)
 	gait.set_shader_parameter("arms_free", arms_free)
 	gait.set_shader_parameter("walk_phase", walk_phase)
@@ -1035,6 +1043,18 @@ func cast_spot() -> Variant:
 			if Map.castable(spot.x, spot.z) and clear_of_boat(spot): return spot
 	return null
 
+# Where a click lands: the first water or ground along the ray from the camera (the creek and the pond sit high
+# above the sea, so a flat plane at sea level would miss them).
+func aim_at(screen: Vector2) -> Variant:
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	var t := 0.0
+	while t < 90.0:
+		var p := from + dir * t
+		if p.y <= Map.surface(p.x, p.z): return Vector3(p.x, 0, p.z)
+		t += .2 if t < 30.0 else .5
+	return null
+
 func clear_of_boat(spot: Vector3) -> bool:
 	var local := boat.to_local(Vector3(spot.x, boat.position.y, spot.z))
 	var bow: float = 2.34 * [1.0, 1.18, 1.32][boat_kind]
@@ -1046,7 +1066,9 @@ func start_cast(point: Vector3) -> void:
 	timer = .86
 	cast_from = actor().to_global(tip)
 	cast_at = Vector3(point.x, 0.02, point.z)
-	if Map.waters(cast_at) == "creek": cast_at.y = Map.terrain(point.x, point.z) + .34
+	var kind := Map.waters(cast_at)
+	if kind == "creek": cast_at.y = Map.terrain(point.x, point.z) + .34
+	elif kind == "pond": cast_at.y = float(Map.pond[3]) + .02
 	var night := day_minutes < 360 or day_minutes > 1140
 	target = Catalog.roll(Map.waters(cast_at), night, lure, colour)
 	target_size = Catalog.size_roll()
@@ -1096,7 +1118,8 @@ func finish(message: String) -> void:
 # The fish leaps out of the water by you, then shrinks away into the cooler.
 func animate_landed(dt: float) -> void:
 	land_time += dt
-	var cooler_at: Vector3 = (carried_cooler.global_position if walking else boat_cooler.global_position) + Vector3(0, .35, 0)
+	# On foot the fish goes into the cooler on your back; afloat, into the cooler in the boat.
+	var cooler_at: Vector3 = walker.to_global(Vector3(0, 1.35, -.45)) if walking else boat_cooler.global_position + Vector3(0, .35, 0)
 	var show_at := actor().to_global(Vector3(.4, 1.5, .9) if walking else Vector3(.6, 1.6, .9))
 	if timer < 0:
 		# Full cooler: back into the sea.
@@ -1234,7 +1257,7 @@ func sync_hands() -> void:
 	rod.visible = rod_out
 	walker.visible = walking
 	if not rod_out: line_mesh.hide()
-	carried_cooler.visible = walking and active_slot == Slot.COOLER and not fishing and phase != Phase.LANDED
+	carried_cooler.visible = false
 	boat_cooler.visible = not walking
 
 func animate_sleep(dt: float) -> void:
@@ -1265,6 +1288,7 @@ func update_world(dt: float) -> void:
 	if ui_tick > 0: return
 	ui_tick = .2
 	world.update_light(day_minutes)
+	world.update_tags(actor().position, inside == "" and not cleaning.active)
 	seated_paint.set_shader_parameter("daylight", world.daylight)
 	seated_paint.set_shader_parameter("dusk", world.dusk)
 	gait.set_shader_parameter("daylight", 1.0 if inside != "" else world.daylight)

@@ -138,10 +138,13 @@ PATHS = [
     [(-1, 37), (0, 26), (1, 14), (2, 2), (1, -9), (3, -18), (7, -27), (13, -37), (18, -46)],        # wharf to the woods and the cliff lookout
     [(-31, 37), (-36, 32), (-44, 28), (-52, 25), (-60, 21), (-66, 16)],                              # wharf to the beach, over the creek
     [(42, 36), (50, 30), (58, 22), (64, 12), (70, 2), (74, -8)],                                     # wharf to the rocky point
-    [(1, -9), (-10, -14), (-22, -16), (-34, -14)],                                                    # through the western woods
+    [(1, -9), (-6, -13.5), (-14, -15), (-22, -16), (-34, -14)],                                       # through the western woods, past the pond
     [(13, -37), (24, -42), (34, -44)],                                                               # along the cliff top
 ]
 BRIDGES = [(-1, -9), (-52, 25)]
+# The pond in the woods, joined to the creek just below the woods footbridge: centre and radius of open water.
+POND = (-9.5, -7.5, 4.8)
+BRIDGE_DECKS = []
 
 
 def seg_dist(px, pz, a, b):
@@ -192,7 +195,7 @@ def plateau(x, z):
     return 2.1 + 7.2 * ss(-14, -48, z) * (1 - ss(46, 72, abs(x - 4)))
 
 
-def raw_height(x, z):
+def base_height(x, z):
     s, th = inland(x, z)
     harbour, beach, cliff, rocky, plain = zones(th)
     top = plateau(x, z)
@@ -225,6 +228,33 @@ def raw_height(x, z):
     if d < 7:
         depth = 1.1 * (1 - ss(1.0, 3.4, d)) + .5 * (1 - ss(3.4, 7.5, d))
         h -= depth * ss(0, 6, where)
+    return h
+
+
+def pond_join():
+    """Where the pond meets the creek, and the water level there (the creek's water sits .32 over its bed)."""
+    best = None
+    for a, b in zip(CREEK, CREEK[1:]):
+        d, t = seg_dist(POND[0], POND[1], a, b)
+        if best is None or d < best[0]:
+            best = (d, (lerp(a[0], b[0], t), lerp(a[1], b[1], t)))
+    return best[1]
+
+
+POND_JOIN = pond_join()
+POND_LEVEL = base_height(*POND_JOIN) + .32
+
+
+def raw_height(x, z):
+    h = base_height(x, z)
+    # The pond: a bowl under a flat water level, its shore low and gentle so it opens straight into the creek.
+    d = hypot(x - POND[0], z - POND[1])
+    r = POND[2]
+    if d < r + 6:
+        if d < r:
+            h = min(h, POND_LEVEL - .3 - 1.0 * (1 - ss(r * .3, r, d)))
+        else:
+            h = min(h, lerp(POND_LEVEL - .3, h, ss(r, r + 6, d)) if d < r + .8 else lerp(POND_LEVEL + .2, h, ss(r + .8, r + 6, d)))
     return h
 
 
@@ -440,11 +470,15 @@ def crag(x, z, rx, rz, h, y0=None, palette=None):
 
 
 def log(x, z, length, angle):
-    y = H(x, z) + .16
+    """A fallen log resting on the ground along its whole length (each end on the ground under it)."""
     dx, dz = cos(angle) * length / 2, sin(angle) * length / 2
-    m.limb((x - dx, y, z - dz), (x + dx, y, z + dz), .17, .15, '7d6249', 7)
-    m.stack(x + dx, y - .16, z + dz, [(0, .0, .0)], ['c9a77a'], 6)
-    m.egg((x + dx, y, z + dz), (.03, .14, .14), 'c9a77a', 6)
+    ya, yb = H(x - dx, z - dz) + .15, H(x + dx, z + dz) + .14
+    ym = H(x, z) + .15
+    if ym > (ya + yb) / 2 + .05:
+        return False
+    m.limb((x - dx, ya, z - dz), (x + dx, yb, z + dz), .17, .15, '7d6249', 7)
+    m.egg((x + dx, yb, z + dz), (.03, .14, .14), 'c9a77a', 6)
+    return True
 
 
 # ---------------------------------------------------------------- timber details
@@ -833,8 +867,8 @@ def wharf():
         plate(nx_ - .5 + k * .25, DECK_Y + 1.4 + .15 * sin(k * 2.0), nz_ + .07, .22, .28, rng.choice(['f3efe6', 'efe2c0', 'dfe8e6']), .02)
     box((nx_, DECK_Y + 2.02, nz_), (1.8, .1, .3), '6b4f3a')
     solid(nx_, nz_, .85, .15, False, DECK_Y + 2)
-    # Nets drying on a frame at the west end.
-    fx, fz = -33.0, 34.5
+    # Nets drying on a frame at the sea edge of the boardwalk, west end.
+    fx, fz = -31.0, 46.1
     for dx in (-1.4, 1.4):
         m.limb((fx + dx, VILLAGE_Y, fz), (fx + dx, VILLAGE_Y + 2.1, fz), .06, .06, '6b4f3a', 5)
     m.limb((fx - 1.5, VILLAGE_Y + 2.05, fz), (fx + 1.5, VILLAGE_Y + 2.05, fz), .05, .05, '6b4f3a', 5)
@@ -1090,7 +1124,23 @@ def lane_life():
     """The gravel lane between the shops and the boardwalk: fences and flower beds, a handcart, a pump, fish boxes."""
     y = VILLAGE_Y
     # Picket fences and beds between the shop fronts.
+    # Where a footpath leaves the lane, the fence opens between two gateposts so the path runs on into the lane.
+    gaps = []
+    for p in PATHS:
+        (ax, az), (bx, bz) = p[0], p[1]
+        if min(az, bz) <= 34.6 <= max(az, bz):
+            gaps.append(ax + (bx - ax) * (34.6 - az) / (bz - az))
+    spans = []
     for x0, x1 in ((-37.8, -28.3), (-19.6, -14.6), (-4.4, 2.4), (11.0, 15.4), (24.0, 28.0)):
+        cuts = [g for g in gaps if x0 < g < x1]
+        edges = [x0] + [c for g in cuts for c in (g - 1.0, g + 1.0)] + [x1]
+        for a, b in zip(edges[::2], edges[1::2]):
+            if b - a > .5: spans.append((a, b))
+        for g in cuts:
+            for gx in (g - 1.0, g + 1.0):
+                box((gx, y + .5, 34.6), (.16, 1.0, .16), 'e2d8c2')
+                box((gx, y + 1.02, 34.6), (.22, .06, .22), 'cfc4ad')
+    for x0, x1 in spans:
         picket(x0, x1, 34.6)
         for k in range(int((x1 - x0) / .6)):
             m.egg((x0 + .3 + k * .6, y + .16, 35.1), (.22, .16, .2), '5f8a45', 5)
@@ -1116,10 +1166,7 @@ def lane_life():
     m.limb((px, y + .95, pz), (px, y + .95, pz + .3), .05, .04, '3f5f4a', 5)
     m.stack(px, y, pz + .45, [(0, .15, .15), (.3, .19, .19)], ['8fa3a8', '9fb3b8'], 8)
     solid(px, pz + .2, .35, .45, False, y + 1.3)
-    # Stacked fish boxes and an ice chest by the fish house, a bait stand outside the lure shop.
-    for k in range(4):
-        box((-2.6, y + .15 + k * .3, 38.4 + (k % 2) * .06), (.9, .28, .6), ['e9e2cf', '3f6f8a'][k % 2])
-    solid(-2.6, 38.4, .5, .35, False, y + 1.2)
+    # A bait stand outside the lure shop.
     sx, sz = -28.6, 38.6
     box((sx, y + .45, sz), (1.4, .9, .7), '2f5d55')
     box((sx, y + .92, sz), (1.5, .06, .8), 'efe6d2')
@@ -1127,7 +1174,7 @@ def lane_life():
         m.stack(sx - .45 + k * .45, y + .95, sz, [(0, .14, .14), (.18, .14, .14), (.2, .1, .1)], [rng.choice(['b8463c', '3f6f8a', 'e8c35a']), 'c9c9c0'], 8)
     solid(sx, sz, .75, .4, False, y + 1)
     # Lamps along the lane.
-    for x in (-33.0, -12.6, 2.0, 15.2, 28.5):
+    for x in (-36.0, -12.6, 2.0, 15.2, 28.5):
         lamp_post(x, 37.0, y)
     # A bicycle leaning on the clothing shop, a cat's dish on the pet shop step.
     bx, bz = 2.6, 36.6
@@ -1156,6 +1203,8 @@ def on_deck(x, z, pad=1.0):
 
 
 def near_building(x, z, pad):
+    if hypot(x - POND[0], z - POND[1]) < POND[2] + 1.5 + pad:
+        return True
     for bx, bz, hx, hz in BUILDINGS:
         if abs(x - bx) < hx + pad and abs(z - bz) < hz + pad:
             return True
@@ -1206,24 +1255,82 @@ def creek():
         nx_, nz_ = -dz, dx
         half = 3.0
         ya = max(H(x + nx_ * half, z + nz_ * half), H(x - nx_ * half, z - nz_ * half)) + .05
-        # Planks across the creek, side rails, posts.
-        for k in range(10):
-            t = -1 + 2 * (k + .5) / 10
-            px, pz = x + nx_ * half * t, z + nz_ * half * t
-            y = ya + .25 * (1 - t * t)
-            m.polygon([(px - dx * .8 - nx_ * .29, y, pz - dz * .8 - nz_ * .29), (px + dx * .8 - nx_ * .29, y, pz + dz * .8 - nz_ * .29),
-                       (px + dx * .8 + nx_ * .29, y, pz + dz * .8 + nz_ * .29), (px - dx * .8 + nx_ * .29, y, pz - dz * .8 + nz_ * .29)], rng.choice(PLANKS), (0, 1, 0), .03)
+        # The deck is one run of planks: arched over the water, then sloping down each end to rest on the bank,
+        # carried on two beams and set on a stone footing at each bank, so nothing hangs in the air.
+        def deck_y(t):
+            if abs(t) <= 1:
+                return ya + .25 * (1 - t * t)
+            ground = H(x + nx_ * half * t, z + nz_ * half * t) + .06
+            return lerp(ya, ground, min(1.0, (abs(t) - 1) / .4))
+        steps = 16
+        for k in range(steps):
+            t0 = -1.4 + 2.8 * k / steps
+            t1 = -1.4 + 2.8 * (k + 1) / steps
+            ta, tb = t0 + .01, t1 - .01
+            pa = (x + nx_ * half * ta, z + nz_ * half * ta)
+            pb = (x + nx_ * half * tb, z + nz_ * half * tb)
+            ya_, yb_ = deck_y(ta), deck_y(tb)
+            color = rng.choice(PLANKS)
+            m.polygon([(pa[0] - dx * .8, ya_, pa[1] - dz * .8), (pb[0] - dx * .8, yb_, pb[1] - dz * .8),
+                       (pb[0] + dx * .8, yb_, pb[1] + dz * .8), (pa[0] + dx * .8, ya_, pa[1] + dz * .8)], color, (0, 1, 0), .03)
+            # The planks' front edges, so the deck has thickness.
+            for side in (-1, 1):
+                m.polygon([(pa[0] + dx * .8 * side, ya_, pa[1] + dz * .8 * side), (pb[0] + dx * .8 * side, yb_, pb[1] + dz * .8 * side),
+                           (pb[0] + dx * .8 * side, yb_ - .09, pb[1] + dz * .8 * side), (pa[0] + dx * .8 * side, ya_ - .09, pa[1] + dz * .8 * side)],
+                          tint(color, .8), (dx * side, 0, dz * side), .02)
+        for side in (-1, 1):
+            pts = []
+            for k in range(15):
+                t = -1.4 + 2.8 * k / 14
+                pts.append((x + nx_ * half * t + dx * side * .55, deck_y(t) - .14, z + nz_ * half * t + dz * side * .55))
+            for p, q in zip(pts, pts[1:]):
+                m.limb(p, q, .07, .07, '5e4632', 5)
+        for t in (-1.0, 1.0):
+            fx, fz = x + nx_ * half * t, z + nz_ * half * t
+            g = H(fx, fz)
+            box((fx, (g - .4 + ya) / 2, fz), (1.1, ya - g + .4, 1.9), 'a39b8c')
         for side in (-1, 1):
             pts = []
             for k in range(5):
                 t = -1 + 2 * k / 4
                 px, pz = x + nx_ * half * t + dx * side * .85, z + nz_ * half * t + dz * side * .85
-                y = ya + .25 * (1 - t * t)
-                m.limb((px, y - .5, pz), (px, y + .85, pz), .05, .05, '6b4f3a', 5)
+                y = deck_y(t)
+                ground = min(H(px, pz), y - .3)
+                m.limb((px, ground - .2, pz), (px, y + .85, pz), .05, .05, '6b4f3a', 5)
                 pts.append((px, y + .85, pz))
-            for a, b in zip(pts, pts[1:]):
-                m.limb(a, b, .04, .04, '8a6a4c', 4)
+            for a_, b_ in zip(pts, pts[1:]):
+                m.limb(a_, b_, .04, .04, '8a6a4c', 4)
         spots['bridge_%d' % len([k for k in spots if k.startswith('bridge')])] = [round(x, 3), round(ya, 3), round(z, 3)]
+        BRIDGE_DECKS.append([round(x, 3), round(ya, 3), round(z, 3), round(nx_, 4), round(nz_, 4)])
+
+
+def pond():
+    """The pond's still water, lily pads, reeds round its shore and a flat stone to fish from."""
+    px, pz, r = POND
+    n = 28
+    rim = [(px + (r + 1.0) * cos(2 * pi * k / n), POND_LEVEL, pz + (r + 1.0) * sin(2 * pi * k / n)) for k in range(n)]
+    for k in range(n):
+        m.polygon([(px, POND_LEVEL, pz), rim[(k + 1) % n], rim[k]], rng.choice(['5f9fa4', '64a6aa', '5a9a9f']), (0, 1, 0), .02)
+    for k in range(9):
+        a = rng.uniform(0, 2 * pi)
+        d = rng.uniform(1.0, r - .6)
+        lx, lz = px + d * cos(a), pz + d * sin(a)
+        m.stack(lx, POND_LEVEL + .01, lz, [(0, .32, .32), (.01, .32, .32)], ['6f9a4f'], 9, .05, a)
+        if k % 3 == 0:
+            m.egg((lx + .1, POND_LEVEL + .06, lz), (.07, .05, .07), rng.choice(['f2efe6', 'f0b8c8']), 6)
+    for k in range(70):
+        a = 2 * pi * k / 70 + rng.uniform(-.03, .03)
+        if abs(((a - atan2(POND_JOIN[1] - pz, POND_JOIN[0] - px) + pi) % (2 * pi)) - pi) < .7:
+            continue
+        d = r + rng.uniform(.6, 1.5)
+        rx, rz = px + d * cos(a), pz + d * sin(a)
+        if rng.random() < .55:
+            y = H(rx, rz)
+            for j in range(3):
+                m.limb((rx + j * .07, y - .05, rz), (rx + j * .07 + .04, y + rng.uniform(.6, 1.1), rz + .03), .02, .008, rng.choice(['6f8f4a', '83974e', '9aaa5a']), 3)
+            if rng.random() < .25:
+                m.egg((rx + .05, y + 1.0, rz), (.035, .11, .035), '6b4a30', 5)
+    spots['pond'] = [round(px, 3), round(POND_LEVEL, 3), round(pz, 3)]
 
 
 # ---------------------------------------------------------------- the woods, meadows, beach, cliffs and the point
@@ -1272,8 +1379,13 @@ def woods():
         if forest(x, z) < .5 or path_dist(x, z) < 2 or line_dist(x, z, CREEK)[0] < 3:
             continue
         if k % 3 == 0:
-            log(x, z, rng.uniform(2.2, 3.6), rng.uniform(0, pi))
-            solid(x, z, 1.2, 1.2, True, H(x, z) + .3)
+            length, angle = rng.uniform(2.2, 3.6), rng.uniform(0, pi)
+            ex, ez = cos(angle) * length / 2, sin(angle) * length / 2
+            # Only on gentle ground, clear of the paths: a log's ends must sit on the ground, not stick out of a slope.
+            if abs(H(x + ex, z + ez) - H(x - ex, z - ez)) > .45 or path_dist(x + ex, z + ez) < 2.5 or path_dist(x - ex, z - ez) < 2.5:
+                continue
+            if log(x, z, length, angle):
+                solid(x, z, 1.2, 1.2, True, H(x, z) + .3)
         else:
             y = H(x, z)
             for j in range(3):
@@ -1567,7 +1679,8 @@ def export_map():
         'ramps': [[round(v, 3) for v in r] for r in ramps],
         'blockers': blockers,
         'creek': [list(p) for p in CREEK],
-        'bridges': [spots[k] for k in sorted(spots) if k.startswith('bridge_')],
+        'pond': [POND[0], POND[1], POND[2], round(POND_LEVEL, 3)],
+        'bridges': BRIDGE_DECKS,
         'cave': {'at': [round(CAVE_AT[0], 3), round(CAVE_AT[1], 3)], 'out': [round(CAVE_OUT[0], 4), round(CAVE_OUT[1], 4)], 'half': CAVE_HALF, 'deep': CAVE_DEEP},
         'doors': {k: [round(v, 3) for v in p] for k, p in doors.items()},
         'spots': spots,
@@ -1597,6 +1710,7 @@ if __name__ == '__main__':
     village_greenery()
     lane_life()
     creek()
+    pond()
     trees = woods()
     beach()
     cliffs()

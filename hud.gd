@@ -14,7 +14,7 @@ const SHEET := Color("#f6e8c9")
 const LINE := Color("#cdbfa1")
 const MUTED := Color("#6c7c6c")
 const SLOT_NAMES = ["Cooler", "Rod", "Map", "Backpack"]
-const PLACES = [["Your shack", "shack_door"], ["Wharf", "jetty_board"], ["Fish house", "buyer"], ["Sandy beach", "beach"], ["Rocky point", "point"], ["Sea cave", "cave_mouth"], ["Lookout", "lookout"], ["Boat shop", "boats_door"]]
+const PLACES = [["Your shack", "shack_door"], ["Wharf", "jetty_board"], ["Fish house", "buyer"], ["Sandy beach", "beach"], ["Rocky point", "point"], ["Sea cave", "cave_mouth"], ["Lookout", "lookout"], ["Boat shop", "boats_door"], ["Pond", "pond"]]
 
 var title_font := preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
 var sans := preload("res://assets/type/LiberationSans-Regular.ttf")
@@ -24,7 +24,6 @@ var title_open := true
 var touch_mode := false
 var portraits: Array[Texture2D] = []
 var item_view := preload("res://item_view.gd").new()
-var cooler_look := preload("res://assets/portraits/cooler.png")
 var rod_look := preload("res://assets/portraits/rod.png")
 var island_map: ImageTexture
 
@@ -175,46 +174,46 @@ func caught_kinds() -> int:
 	return counts.filter(func(n): return n > 0).size()
 
 # ---------------------------------------------------------------- hotbar
+# Three slots: rod (1), map (2) and backpack (3). slot_at answers with the game's Slot value (ROD 1, MAP 2,
+# BACKPACK 3) or 4 for the journal badge.
 func slot_rect(i: int) -> Rect2:
 	var width := 64.0
-	return Rect2((size.x - 4 * width) * .5 + i * width, size.y - 74, width - 4, 58)
+	return Rect2((size.x - 3 * width) * .5 + i * width, size.y - 74, width - 4, 58)
 
 func slot_at(pos: Vector2) -> int:
 	if title_open: return -1
-	for i in 4:
-		if slot_rect(i).has_point(pos): return i
+	for i in 3:
+		if slot_rect(i).has_point(pos): return i + 1
 	if journal_rect().has_point(pos): return 4
 	return -1
 
 func draw_hotbar() -> void:
-	for i in 4:
+	for i in 3:
 		var r := slot_rect(i)
-		var on: bool = i == active_slot or (i == 2 and panel == "map") or (i == 3 and panel in ["backpack", "journal"])
+		var on: bool = (i == 0 and active_slot == 1) or (i == 1 and panel == "map") or (i == 2 and panel in ["backpack", "journal"])
 		box(r, GOLD if on else Color("#4d6662"), 8)
 		box(r.grow(-2), Color("#284d4b") if on else Color("#193c3f"), 6)
 		if not touch_mode: ink(str(i + 1), r.position + Vector2(5, 13), 11, GOLD)
 		var c := r.get_center() - Vector2(0, 4)
 		match i:
 			0:
-				draw_texture_rect(cooler_look, Rect2(r.position + Vector2(5, 9), Vector2(r.size.x - 10, 30)), false)
-				var full := load >= Catalog.COOLER_ROOM
-				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "%d/%d" % [load, Catalog.COOLER_ROOM], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, GOLD if full else PAPER)
-			1:
 				draw_texture_rect(rod_look, Rect2(r.position + Vector2(5, 9), Vector2(r.size.x - 10, 30)), false)
 				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "Rod", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, PAPER)
-			2:
+			1:
 				var page := Rect2(c - Vector2(16, 12), Vector2(32, 24))
 				draw_rect(page, Color("#c9dfce"))
 				draw_circle(c + Vector2(-2, 1), 8, Color("#91aa7d"))
 				draw_line(page.position, page.position + Vector2(0, 24), INK, 1.5)
 				draw_circle(c + Vector2(5, -3), 2.2, Color("#ad5439"))
 				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "Map", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, PAPER)
-			3:
+			2:
 				box(Rect2(c - Vector2(13, 10), Vector2(26, 24)), Color("#9b6b3d"), 6)
 				box(Rect2(c - Vector2(13, 10), Vector2(26, 9)), Color("#7d532d"), 5)
 				draw_arc(c - Vector2(0, 11), 6, PI, TAU, 12, Color("#7d532d"), 2.5, true)
 				draw_rect(Rect2(c + Vector2(-3, -3), Vector2(6, 4)), GOLD)
-				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "Bag", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, PAPER)
+				# The bag shows how full the cooler is, since your catch goes there.
+				var full := load >= Catalog.COOLER_ROOM
+				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "%d/%d" % [load, Catalog.COOLER_ROOM], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, GOLD if full else PAPER)
 	# What the rod has on it, just above the hotbar.
 	if active_slot == 1 and panel == "" and card.is_empty() and not reel.active:
 		var label := "%s  ·  %s" % [Catalog.LURES[game.lure], Catalog.COLOURS[game.colour]]
@@ -224,7 +223,7 @@ func draw_hotbar() -> void:
 		box(Rect2(tip, Vector2(w, 22)), NAVY, 6)
 		draw_string(sans, tip + Vector2(0, 16), label, HORIZONTAL_ALIGNMENT_CENTER, w, 13, PAPER)
 	if e_label != "" and not touch_mode:
-		var last := slot_rect(3)
+		var last := slot_rect(2)
 		keycap(Vector2(last.end.x + 26, last.get_center().y), "E")
 		ink(e_label, Vector2(last.end.x + 46, last.get_center().y + 6), 16, PAPER)
 
@@ -326,6 +325,8 @@ func draw_map() -> void:
 		var pts := PackedVector2Array()
 		for p in Map.creek: pts.append(map_point(p, rect))
 		draw_polyline(pts, Color("#5f9fb0"), 2.5, true)
+	var pond_at := map_point(Vector2(float(Map.pond[0]), float(Map.pond[1])), rect)
+	draw_circle(pond_at, float(Map.pond[2]) * rect.size.x / (Map.nx * Map.cell), Color("#5f9fb0"))
 	for name in ["shack", "lures", "clothes", "pets", "boats"]:
 		var d: Vector3 = Map.spot(name + "_door")
 		draw_rect(Rect2(map_point(Vector2(d.x, d.z), rect) - Vector2(4, 7), Vector2(8, 6)), Color("#8a5a3c"))
@@ -410,21 +411,22 @@ func draw_backpack() -> void:
 	button(Rect2(right + Vector2(0, 360), Vector2(320, 40)), "Fish journal  ·  %d / %d" % [caught_kinds(), Catalog.COUNT], "journal")
 
 func draw_journal() -> void:
-	var w := 690.0
+	var w := 860.0
 	var h := 452.0
 	var origin := sheet(w, h, "Fish journal")
 	var back := Rect2(origin + Vector2(w - 196, 16), Vector2(94, 30))
 	button(back, "Backpack", "backpack")
 	for i in Catalog.COUNT:
-		var r := Rect2(origin + Vector2(18 + (i / 11) * 174, 62 + (i % 11) * 32.5), Vector2(171, 31))
+		# Three columns of ten: sea fish, then fresh water at the end.
+		var r := Rect2(origin + Vector2(18 + (i / 10) * 174, 62 + (i % 10) * 34.5), Vector2(171, 33))
 		if selected == i: box(r, Color("#d7dec4"), 5)
 		var known: bool = counts[i] > 0
 		draw_texture_rect(portraits[i], Rect2(r.position + Vector2(2, 4), Vector2(50, 25)), false, Color.WHITE if known else Color(0.09, 0.24, 0.26, .45))
 		ink(NAMES[i] if known else "?", r.position + Vector2(56, 15), 12, INK)
 		ink(("%d caught" % counts[i]) if known else "", r.position + Vector2(56, 29), 11, MUTED)
 		hits.append([r, "fish:%d" % i])
-	draw_line(origin + Vector2(371, 65), origin + Vector2(371, h - 20), LINE, 1)
-	var right := origin + Vector2(387, 66)
+	draw_line(origin + Vector2(541, 65), origin + Vector2(541, h - 20), LINE, 1)
+	var right := origin + Vector2(557, 66)
 	box(Rect2(right, Vector2(280, 150)), Color("#d8dfcc"), 9)
 	draw_texture_rect(item_view.get_texture(), Rect2(right, Vector2(280, 150)), false)
 	var known: bool = counts[selected] > 0
