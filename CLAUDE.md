@@ -10,8 +10,8 @@ rebuild galaxy.html, and push.
 `tools/playtest/run.sh [out_dir] [parts...]` plays the home island on a virtual screen (tools/playtest/play.gd): fixed views
 (wharf by day, dusk and night, jetty, beach, lookout, woods, slipway, sea cave and rocky point by boat), then scripted controls:
 walking, jumping (also while running), the hotbar (rod, which toggles to empty hands; map; backpack), casting, a bite, the reel
-and the fish going into the cooler, pond and creek fishing (freshwater fish only), crossing the footbridge, the painted signs,
-the journal, every shop (buying a lure and a paint, the pet and clothes cards), the shack, the fish house bench and selling,
+and the fish going into the cooler, pond and creek fishing (freshwater fish only; the creek runs from the hilltop pond down to the sea), crossing the footbridge, the painted signs,
+the journal, every shop (buying a lure and a paint, the pet and clothes cards, the Sprint button), the shack, the fish house bench and selling,
 buying a boat and its tow-truck launch, boarding, sailing and docking, and touch. It prints only problems plus PASS or FAIL.
 Parts: views walking hotbar fishing shops shack bench boat touch (default all; the full run takes about 4 minutes).
 `tools/playtest/island_views.gd OUT [hour] [views]` renders free-camera stills of the island alone, for a quick look at models.

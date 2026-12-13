@@ -203,7 +203,7 @@ static func castable(x: float, z: float) -> bool:
 	if in_cave(x, z, -.4): return true
 	if terrain(x, z) < -.1: return true
 	if in_pond(x, z, .3): return true
-	return creek_distance(x, z) < 1.3 and terrain(x, z) < 6
+	return creek_distance(x, z) < 1.3
 
 # Bearing-based inland distance (positive on land), from the coastline the model was built round.
 static func inland(x: float, z: float) -> float:

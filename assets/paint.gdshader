@@ -7,7 +7,8 @@ uniform float sip=0.;
 uniform float cast_lift=0.;
 uniform float walk_phase=0.;
 uniform float walk_amount=0.;
-// Only the island's buildings light their windows: on people and boats the same blue-grey lit up in patches.
+// Only the island's window glass lights up (tools/home_island.py saves it with vertex alpha .7): matching by colour
+// lit up anything of a similar blue-grey, like the player's trousers, boats and signs.
 uniform bool windows=false;
 varying vec3 world_normal;
 varying vec3 surface_pos;
@@ -156,8 +157,8 @@ void fragment(){
 	float stroke=sin(surface_pos.y*32.+1.8*sin(surface_pos.x*4.)+surface_pos.z*4.);
 	float grain=smoothstep(.87,.99,stroke)*.025;
 	vec3 lit=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.44,.56,.74),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
-	// After dark, about half the windows glow warm: the town's dark window glass, picked out by its colour.
-	if(windows && daylight<.6 && distance(pigment,vec3(.184,.286,.314))<.035){
+	// After dark, about half the windows glow warm: the island's window glass, tagged in the vertex alpha.
+	if(windows && daylight<.6 && abs(COLOR.a-.7)<.1){
 		vec3 cell=floor(world_pos*vec3(.7,.45,.7));
 		float pick=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
 		lit=mix(lit,vec3(1.,.78,.42),step(.48,pick)*smoothstep(.6,.15,daylight)*.92);

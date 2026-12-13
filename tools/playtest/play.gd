@@ -276,6 +276,13 @@ func fishing() -> void:
 		creek_kinds[game.Catalog.roll("creek", false, i % 4, 0)] = true
 	check(pond_kinds.keys().all(func(k): return k >= 22) and creek_kinds.keys().all(func(k): return k >= 22), "fresh water should give only freshwater fish")
 	check(pond_kinds.has(26) and pond_kinds.has(28) and not creek_kinds.has(26) and not creek_kinds.has(27) and not creek_kinds.has(28), "carp, orfe and pike only in the pond (pond %s, creek %s)" % [pond_kinds.keys(), creek_kinds.keys()])
+	# The creek runs out of the pond on the hilltop and only ever downhill to the sea.
+	var c: PackedVector2Array = game.Map.creek
+	check(Vector2(pond[0], pond[1]).distance_to(c[0]) < float(pond[2]) + .5, "the creek should start at the pond")
+	var downhill := true
+	for k in range(1, c.size()):
+		if game.Map.terrain(c[k].x, c[k].y) > game.Map.terrain(c[k - 1].x, c[k - 1].y) + .05: downhill = false
+	check(downhill and game.Map.terrain(c[c.size() - 1].x, c[c.size() - 1].y) < 0, "the creek should run downhill all the way to the sea")
 	# The footbridge: walk across it and stay on the deck, above the water.
 	var b: Array = game.Map.bridges[0]
 	var across := Vector3(b[3], 0, b[4])

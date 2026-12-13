@@ -62,6 +62,32 @@ def solid(x, z, rx, rz, round_shape=False, top=100.0):
     blockers.append([round(x, 3), round(z, 3), round(rx, 3), round(rz, 3), int(round_shape), round(top, 3)])
 
 
+def save_with_glass(model, name):
+    """Model.save, but with RGBA colours: alpha .7 on the window glass listed in GLASS, 1 elsewhere."""
+    import struct
+    alpha = [1.0] * len(model.col)
+    for a, b in GLASS:
+        for i in range(a, b):
+            alpha[i] = .7
+    binary, views, access = b'', [], []
+    for data, fmt, kind in [(model.pos, '<3f', 'VEC3'), (model.norm, '<3f', 'VEC3'), ([c + (al,) for c, al in zip(model.col, alpha)], '<4f', 'VEC4')]:
+        raw = b''.join(struct.pack(fmt, *v) for v in data)
+        views.append(dict(buffer=0, byteOffset=len(binary), byteLength=len(raw), target=34962))
+        access.append(dict(bufferView=len(views) - 1, componentType=5126, count=len(data), type=kind))
+        binary += raw
+    access[0].update(min=list(map(min, zip(*model.pos))), max=list(map(max, zip(*model.pos))))
+    doc = dict(asset=dict(version='2.0', generator='Bellwater model workshop'), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0, name=name)],
+               meshes=[dict(primitives=[dict(attributes=dict(POSITION=0, NORMAL=1, COLOR_0=2), material=0)])],
+               materials=[dict(doubleSided=True, pbrMetallicRoughness=dict(metallicFactor=0, roughnessFactor=.88))],
+               buffers=[dict(byteLength=len(binary))], bufferViews=views, accessors=access)
+    js = json.dumps(doc, separators=(',', ':')).encode()
+    js += b' ' * (-len(js) % 4)
+    with (OUT / (name + '.glb')).open('wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(js) + len(binary)))
+        for tag, chunk in [(b'JSON', js), (b'BIN\0', binary)]:
+            f.write(struct.pack('<I4s', len(chunk), tag) + chunk)
+
+
 def unseen(fn, *args, **kw):
     """Builds into a scrap model: takes the same random numbers as before, so removing a part leaves the trees put."""
     global m
@@ -143,17 +169,19 @@ def inland(x, z):
 
 
 # ---------------------------------------------------------------- the creek and the paths
-CREEK = [(9, -24), (5, -16), (-1, -9), (-9, -2), (-16, 5), (-27, 12), (-38, 17), (-48, 22), (-58, 27), (-68, 31), (-80, 36)]
+# It runs out of the pond on the hilltop, down through the western woods to the sea by the beach.
+CREEK = [(-6, -28.2), (-7, -22), (-9, -15), (-10.5, -8), (-12.5, -1), (-16, 5), (-27, 12), (-38, 17), (-48, 22), (-58, 27), (-68, 31), (-80, 36)]
 PATHS = [
     [(-1, 37), (0, 26), (1, 14), (2, 2), (1, -9), (3, -18), (7, -27), (13, -37), (18, -46)],        # wharf to the woods and the cliff lookout
     [(-31, 37), (-36, 32), (-44, 28), (-52, 25), (-60, 21), (-66, 16)],                              # wharf to the beach, over the creek
     [(42, 36), (50, 30), (58, 22), (64, 12), (70, 2), (74, -8)],                                     # wharf to the rocky point
-    [(1, -9), (-6, -13.5), (-14, -15), (-22, -16), (-34, -14)],                                       # through the western woods, past the pond
+    [(1, -9), (-6, -13.5), (-14, -15), (-22, -16), (-34, -14)],                                       # through the western woods, over the creek
+    [(-6, -13.5), (-4.5, -19), (-2, -24), (-.5, -29)],                                                 # up beside the creek to the pond
     [(13, -37), (24, -42), (34, -44)],                                                               # along the cliff top
 ]
-BRIDGES = [(-1, -9), (-52, 25)]
-# The pond in the woods, joined to the creek just below the woods footbridge: centre and radius of open water.
-POND = (-9.5, -7.5, 4.8)
+BRIDGES = [(-9.1, -14.1), (-52, 25)]
+# The pond on the hilltop in the woods, where the creek begins: centre and radius of open water.
+POND = (-6.0, -33.0, 4.8)
 BRIDGE_DECKS = []
 
 
@@ -257,14 +285,19 @@ POND_LEVEL = base_height(*POND_JOIN) + .32
 
 def raw_height(x, z):
     h = base_height(x, z)
-    # The pond: a bowl under a flat water level, its shore low and gentle so it opens straight into the creek.
+    # The pond: a bowl under a flat water level. Its shore rises just above the water all round (dug into the hill
+    # above, banked up below), except where the creek runs out of it.
     d = hypot(x - POND[0], z - POND[1])
     r = POND[2]
     if d < r + 6:
         if d < r:
-            h = min(h, POND_LEVEL - .3 - 1.0 * (1 - ss(r * .3, r, d)))
+            h = POND_LEVEL - .3 - 1.0 * (1 - ss(r * .3, r, d))
         else:
-            h = min(h, lerp(POND_LEVEL - .3, h, ss(r, r + 6, d)) if d < r + .8 else lerp(POND_LEVEL + .2, h, ss(r + .8, r + 6, d)))
+            bank = lerp(POND_LEVEL - .3, POND_LEVEL + .2, ss(r, r + .8, d))
+            shore = lerp(bank, h, ss(r + .8, r + 6, d))
+            cd, where = line_dist(x, z, CREEK)
+            outlet = (1 - ss(1.4, 3.4, cd)) * (1 - ss(5, 8, where))
+            h = lerp(shore, min(shore, h), outlet)
     return h
 
 
@@ -421,8 +454,8 @@ def signs():
     gate1 = PATHS[1][0][0] + (PATHS[1][1][0] - PATHS[1][0][0]) * (34.6 - PATHS[1][0][1]) / (PATHS[1][1][1] - PATHS[1][0][1])
     fingerpost(gate1 + 1.55, 35.9, [('Sandy Beach', *leaving(1)), ('Wharf', 1, .2)])
     fingerpost(PATHS[2][0][0] - 1.6, PATHS[2][0][1] + .4, [('Rocky Point', *leaving(2)), ('Wharf', -1, .1)])
-    bx, bz = PATHS[0][4]
-    fingerpost(bx + 2.2, bz + 2.4, [('Pond', POND[0] - bx, POND[1] - bz), ('Lookout', *leaving(0, 4)), ('Wharf', *[-v for v in leaving(0, 3)])])
+    bx, bz = PATHS[4][0]
+    fingerpost(bx + 1.4, bz + .9, [("Pond", *leaving(4)), ('Woods', -8, -1.5), ('Wharf', 7, 4.5)])
     # The way onto the jetty, and a board by the slipway.
     arch_sign('Jetty', -2.75, .75, 46.7, DECK_Y)
     sx, sy, sz = spots['slip_top']
@@ -496,7 +529,8 @@ def ground_color(x, z, y, ny):
         # A steep grassy bank: darker, earthier green.
         return tint(rng.choice(['7f9a4e', '78924a', '86a052']), .95 + .1 * n)
     pd = path_dist(x, z)
-    if pd < 1.25 and village_weight(x, z) < .5:
+    # Paths show all the way to the lane's fence gaps (behind the lane the village's ground is grass too).
+    if pd < 1.25 and (village_weight(x, z) < .5 or z < 34.9):
         return tint(PATH[int(n * 2.99)], .97 + .06 * rng.random())
     if village_weight(x, z) > .6:
         if 36.2 < z < 41.9 and -40 < x < 47:
@@ -772,13 +806,17 @@ def life_ring(x, z, y, face=1):
 
 # ---------------------------------------------------------------- buildings
 DOOR_W, DOOR_H = 1.05, 2.05
+# Vertex ranges of window glass: saved with alpha .7 so the paint shader lights them at night (and nothing else).
+GLASS = []
 doors = {}
 
 
 def window(x, y, z, w=.95, h=1.15, frame='f3efe4', shutters=None, face=1):
     """A timber sash window: a painted frame, dark glazing (it glows at night), glazing bars and a sill box."""
     plate(x, y, z + face * .03, w + .22, h + .22, frame, .01, face)
+    start = len(m.col)
     plate(x, y, z + face * .05, w, h, '2f4950', .01, face)
+    GLASS.append((start, len(m.col)))
     plate(x, y, z + face * .06, .05, h, frame, 0, face)
     plate(x, y + h * .08, z + face * .061, w, .05, frame, 0, face)
     box((x, y - h / 2 - .1, z + face * .1), (w + .3, .08, .2), frame)
@@ -791,7 +829,9 @@ def window(x, y, z, w=.95, h=1.15, frame='f3efe4', shutters=None, face=1):
 
 def window_side(x, y, z, w=.9, h=1.1, frame='f3efe4', face=1):
     side_plate(x + face * .03, y, z, w + .22, h + .22, frame, face, .01)
+    start = len(m.col)
     side_plate(x + face * .05, y, z, w, h, '2f4950', face, .01)
+    GLASS.append((start, len(m.col)))
     side_plate(x + face * .06, y, z, .05, h, frame, face, 0)
     box((x + face * .1, y - h / 2 - .1, z), (.2, .08, w + .3), frame)
 
@@ -1454,10 +1494,14 @@ def creek():
                 pts.append((x + nx_ * half * t + dx * side * .55, deck_y(t) - .14, z + nz_ * half * t + dz * side * .55))
             for p, q in zip(pts, pts[1:]):
                 m.limb(p, q, .07, .07, '5e4632', 5)
+        # Stone footings under the deck where it meets each bank, their tops kept under the planks all the way across
+        # (the deck slopes down there, so a footing as high as the arch's foot poked up through it).
         for t in (-1.0, 1.0):
             fx, fz = x + nx_ * half * t, z + nz_ * half * t
             g = H(fx, fz)
-            box((fx, (g - .4 + ya) / 2, fz), (1.1, ya - g + .4, 1.9), 'a39b8c')
+            top = min(deck_y(t * (1 + .55 / half)), deck_y(t * (1 - .55 / half))) - .16
+            if top > g - .1:
+                box((fx, (g - .4 + top) / 2, fz), (1.1, top - g + .4, 1.9), 'a39b8c')
         for side in (-1, 1):
             pts = []
             for k in range(5):
@@ -1888,7 +1932,7 @@ if __name__ == '__main__':
     rocky_point()
     shoreline_rocks()
     signs()
-    m.save('home_island')
+    save_with_glass(m, 'home_island')
     door_leaf()
     export_map()
     print('home island: %d triangles, %d trees, %d blockers' % (len(m.pos) // 3, trees, len(blockers)))
