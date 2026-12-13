@@ -290,9 +290,13 @@ func draw_card() -> void:
 	var r := card_rect()
 	box(r, Color("#f5e5bf"), 12)
 	ink(card.title, r.position + Vector2(22, 40), 28, INK, title_font)
-	var lines: Array = card.lines
-	for i in lines.size():
-		ink(lines[i], r.position + Vector2(22, 72 + i * 24), 16 if i > 0 else 18, INK)
+	# Long lines wrap to the card's width, so a chatty islander never runs off the edge.
+	var rows: Array = []
+	for i in card.lines.size():
+		var px := 16 if i > 0 else 18
+		for row in split_rows(card.lines[i], r.size.x - 44, px): rows.append([row, px])
+	for i in mini(rows.size(), 5):
+		ink(rows[i][0], r.position + Vector2(22, 72 + i * 22), rows[i][1], INK)
 	card_button = Rect2()
 	card_button2 = Rect2()
 	if card.button != "":
@@ -492,6 +496,18 @@ func draw_journal() -> void:
 		var by: int = game.biggest_lure[selected]
 		ink("Biggest %s%s" % [Catalog.weight_text(kg), (" on the " + Catalog.LURES[by].replace("Grandad's ", "").to_lower()) if by >= 0 else ""], right + Vector2(4, 252), 15, INK)
 	wrap_text(Catalog.HINTS[selected], right + Vector2(4, 284), 272, 14)
+
+func split_rows(text: String, width: float, px: int) -> Array:
+	var rows: Array = []
+	var line := ""
+	for word in text.split(" "):
+		var next := word if line == "" else line + " " + word
+		if line != "" and sans.get_string_size(next, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > width:
+			rows.append(line)
+			line = word
+		else: line = next
+	if line != "": rows.append(line)
+	return rows
 
 func wrap_text(text: String, at: Vector2, width: float, px: int) -> void:
 	var line := ""
