@@ -445,11 +445,10 @@ func boat() -> void:
 # ---------------------------------------------------------------- touch
 func touch() -> void:
 	await place(game.Map.spot("start"), PI)
-	# Shops and landmarks show their names as you come near.
-	game.ui_tick = 0
-	await frames(3)
-	var near_tags: Array = game.world.tags.filter(func(l): return l.visible)
-	check(near_tags.size() >= 3, "names should float over the shops near the wharf (%d shown)" % near_tags.size())
+	# Painted signs name the shops and the ways off the lane.
+	var named: Array = game.Map.signs.map(func(t): return t[0])
+	for want in ["Your Shack", "Lures & Tackle", "Fish House", "Clothing", "Pet Shop", "Boat Shop", "Woods & Pond", "Sandy Beach", "Rocky Point", "Pond", "Jetty", "Slipway"]:
+		check(want in named, "a painted sign should say " + want)
 	var t := InputEventScreenTouch.new()
 	t.index = 0
 	t.position = Vector2(900, 200)

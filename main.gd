@@ -1288,7 +1288,6 @@ func update_world(dt: float) -> void:
 	if ui_tick > 0: return
 	ui_tick = .2
 	world.update_light(day_minutes)
-	world.update_tags(actor().position, inside == "" and not cleaning.active)
 	seated_paint.set_shader_parameter("daylight", world.daylight)
 	seated_paint.set_shader_parameter("dusk", world.dusk)
 	gait.set_shader_parameter("daylight", 1.0 if inside != "" else world.daylight)

@@ -16,6 +16,10 @@ const VIEWS := [
 	["pond", Vector3(2, 9, 4), Vector3(-8, 3, -8)],
 	["bridge", Vector3(-5.5, 6.5, -1.5), Vector3(-1, 4.6, -9)],
 	["lane", Vector3(-1, 4, 44), Vector3(-1, 3, 28)],
+	["signs", Vector3(-14, 4.5, 45), Vector3(-6, 3, 36)],
+	["signs_east", Vector3(26, 4.5, 45), Vector3(34, 3, 36)],
+	["jetty_arch", Vector3(-1, 4, 56), Vector3(-1, 3, 44)],
+	["post_bridge", Vector3(6, 7, -4), Vector3(2, 5.5, -8)],
 ]
 var world: Node3D
 var cam := Camera3D.new()

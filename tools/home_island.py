@@ -274,6 +274,150 @@ def H(x, z):
     return h00 + (h11 - h01) * u + (h01 - h00) * v
 
 
+
+# ---------------------------------------------------------------- painted signs
+# Hand-painted timber signs in the island's style: a hanging sign on an iron bracket at each building's corner (with a
+# little cut-out emblem: a fish, a lure, a boat, a paw, a shirt, a cottage) and wooden fingerposts where the paths
+# leave the lane. The game paints the words on (Label3D), from the list exported as 'signs'.
+SIGNS = []   # [text, x, y, z, yaw, font px, colour]
+
+
+def card(c, yaw, w, h, t, color):
+    """A flat board turned to face yaw (its face normal is (sin yaw, 0, cos yaw)), as a thin box."""
+    r = (cos(yaw), 0.0, -sin(yaw))
+    n = (sin(yaw), 0.0, cos(yaw))
+
+    def p(u, v, k):
+        return (c[0] + r[0] * u + n[0] * k, c[1] + v, c[2] + r[2] * u + n[2] * k)
+    hw, hh, ht = w / 2, h / 2, t / 2
+    for k in (ht, -ht):
+        out = n if k > 0 else (-n[0], 0, -n[2])
+        m.polygon([p(-hw, -hh, k), p(hw, -hh, k), p(hw, hh, k), p(-hw, hh, k)], color, out, .02)
+    edge = tint(color, .8)
+    m.polygon([p(-hw, hh, ht), p(hw, hh, ht), p(hw, hh, -ht), p(-hw, hh, -ht)], edge, (0, 1, 0), .02)
+    m.polygon([p(-hw, -hh, ht), p(hw, -hh, ht), p(hw, -hh, -ht), p(-hw, -hh, -ht)], edge, (0, -1, 0), .02)
+    for u in (-hw, hw):
+        m.polygon([p(u, -hh, ht), p(u, hh, ht), p(u, hh, -ht), p(u, -hh, -ht)], edge, (r[0] * u, 0, r[2] * u), .02)
+
+
+def cutout(c, yaw, outline, color, t=.05):
+    """A flat cut-out shape (points in the board's plane, metres) standing at c, both faces painted."""
+    r = (cos(yaw), 0.0, -sin(yaw))
+    n = (sin(yaw), 0.0, cos(yaw))
+    for k in (t / 2, -t / 2):
+        pts = [(c[0] + r[0] * u + n[0] * k, c[1] + v, c[2] + r[2] * u + n[2] * k) for u, v in outline]
+        out = n if k > 0 else (-n[0], 0, -n[2])
+        m.polygon(pts if k > 0 else pts[::-1], color, out, .02)
+
+
+def words(text, c, yaw, w, t, color='f6ead0', px=None):
+    """Paint text on both faces of a board of width w (the game draws it)."""
+    px = px or int(min(72, w * .82 / (max(4, len(text)) * .0021)))
+    for face in (1, -1):
+        a = yaw if face > 0 else yaw + pi
+        off = (t / 2 + .006) * face
+        SIGNS.append([text, round(c[0] + sin(yaw) * off, 3), round(c[1], 3), round(c[2] + cos(yaw) * off, 3), round(a, 4), px, color])
+
+
+EMBLEMS = {
+    'fish': [(-.2, 0), (-.28, .07), (-.27, -.07), (-.19, -.01), (-.08, .07), (.1, .08), (.2, .02), (.2, -.03), (.1, -.08), (-.08, -.07)],
+    'lure': [(-.2, 0), (-.12, .07), (.04, .08), (.14, .03), (.2, 0), (.14, -.03), (.04, -.08), (-.12, -.07)],
+    'boat': [(-.24, .02), (.24, .02), (.17, -.08), (-.15, -.08)],
+    'shirt': [(-.08, .09), (-.2, .04), (-.24, -.02), (-.14, -.02), (-.13, -.1), (.13, -.1), (.14, -.02), (.24, -.02), (.2, .04), (.08, .09), (0, .06)],
+    'house': [(-.16, -.1), (.16, -.1), (.16, .02), (.1, .02), (.1, .1), (.06, .1), (.06, .05), (0, .1), (-.2, .02), (-.16, .02)],
+}
+
+
+def emblem(kind, c, yaw, color):
+    if kind == 'paw':
+        cutout(c, yaw, [(.09 * cos(a * pi / 5), -.03 + .08 * sin(a * pi / 5)) for a in range(10)], color)
+        for u, v in ((-.12, .07), (-.04, .11), (.04, .11), (.12, .07)):
+            cutout(c, yaw, [(u + .035 * cos(a * pi / 4), v + .035 * sin(a * pi / 4)) for a in range(8)], color)
+        return
+    cutout(c, yaw, EMBLEMS[kind], color)
+    if kind == 'fish':
+        r = (cos(yaw), 0, -sin(yaw))
+        n = (sin(yaw), 0, cos(yaw))
+        for k in (1, -1):
+            m.egg((c[0] + r[0] * .13 + n[0] * .03 * k, c[1] + .015, c[2] + r[2] * .13 + n[2] * .03 * k), (.018, .018, .006), '1d3139', 5)
+
+
+def hanging_sign(text, x, z_wall, y_arm, board, trim, ink, kind):
+    """A sign swinging from an iron bracket fixed to a corner post, sticking out toward the water (+z)."""
+    iron = '2f3434'
+    m.limb((x, y_arm, z_wall), (x, y_arm, z_wall + 1.75), .03, .025, iron, 5)
+    m.limb((x, y_arm - .55, z_wall), (x, y_arm, z_wall + .95), .022, .02, iron, 4)
+    m.egg((x, y_arm, z_wall + 1.78), (.045, .045, .045), iron, 5)
+    yaw = pi / 2
+    zc = z_wall + 1.0
+    for dz in (-.62, .62):
+        m.limb((x, y_arm, zc + dz), (x, y_arm - .42, zc + dz), .01, .01, iron, 3)
+    w, h, t = 1.45, .5, .06
+    yc = y_arm - .42 - h / 2
+    card((x, yc, zc), yaw, w + .1, h + .1, t * .8, trim)
+    card((x, yc, zc), yaw, w, h, t, board)
+    emblem(kind, (x, y_arm - .26, zc), yaw, board)
+    words(text, (x, yc, zc), yaw, w, t, ink)
+
+
+def fingerpost(x, z, arms, post='6b4f3a', board='e9dcc0', ink='3d3a32'):
+    """A wooden fingerpost: arms are (text, direction x, direction z); each board points the way."""
+    y = H(x, z)
+    m.limb((x, y - .2, z), (x, y + 2.35, z), .07, .065, post, 6)
+    m.stack(x, y + 2.35, z, [(0, .1, .1), (.08, .1, .1), (.16, .02, .02)], [tint(post, .85), tint(post, .85)], 6)
+    solid(x, z, .12, .12, True, y + 2.4)
+    for k, (text, dx, dz) in enumerate(arms):
+        d = hypot(dx, dz)
+        dx, dz = dx / d, dz / d
+        yaw = atan2(-dz, dx)
+        yb = y + 2.0 - k * .36
+        w, h, t = 1.25, .26, .05
+        c = (x + dx * (w / 2 + .02), yb, z + dz * (w / 2 + .02))
+        card(c, yaw, w, h, t, board)
+        # The pointed tip.
+        cutout((x + dx * (w + .02), yb, z + dz * (w + .02)), yaw, [(0, -.13), (.16, 0), (0, .13)], board, t)
+        words(text, (c[0] - dx * .03, yb, c[2] - dz * .03), yaw, w - .1, t, ink, 54 if len(text) < 12 else 44)
+
+
+def arch_sign(text, x0, x1, z, y0):
+    """A timber arch with a name board across the top, over the way onto the jetty."""
+    for x in (x0, x1):
+        m.limb((x, y0 - .1, z), (x, y0 + 2.75, z), .08, .08, '6b4f3a', 6)
+        solid(x, z, .12, .12, True, y0 + 2.8)
+    m.limb((x0 - .2, y0 + 2.62, z), (x1 + .2, y0 + 2.62, z), .06, .06, '5e4632', 5)
+    c = ((x0 + x1) / 2, y0 + 2.3, z)
+    card(c, 0.0, x1 - x0 - .3, .46, .07, 'f3efe4')
+    card(c, 0.0, x1 - x0 - .18, .56, .05, '2f4950')
+    words(text, c, 0.0, x1 - x0 - .6, .07, '2f4950')
+    for x in (x0, x1):
+        m.egg((x, y0 + 2.82, z), (.11, .07, .11), '5e4632', 6)
+
+
+def signs():
+    base = VILLAGE_Y
+    top1 = base + 2.75
+    hanging_sign('Your Shack', -42.0 + 3.2 + .15, 31.0, top1 - .1, '6f6a5e', 'd8d0bd', 'f6ead0', 'house')
+    hanging_sign('Lures & Tackle', -24.0 + 3.6 + .15, 36.0, top1 - .1, '2f4950', 'f3e6c8', 'f6ead0', 'lure')
+    hanging_sign('Fish House', -9.5 + 4.5 + .15, 36.0, base + 2.6, '2f4950', 'f3efe6', 'f6ead0', 'fish')
+    hanging_sign('Clothing', 6.5 + 3.5 + .15, 36.0, top1 - .1, '3f6b6a', 'e8d9b5', 'f6ead0', 'shirt')
+    hanging_sign('Pet Shop', 19.5 + 3.5 + .15, 36.0, top1 - .1, '7a5c40', 'f3efe6', 'f6ead0', 'paw')
+    hanging_sign('Boat Shop', 35.5 + 6.0 + .15, 35.0, base + 2.9, '3f5f4a', 'd9cfb7', 'f6ead0', 'boat')
+    # Fingerposts where the paths leave the lane, and at the woods footbridge.
+    def leaving(path, k=0):
+        (ax, az), (bx, bz) = PATHS[path][k], PATHS[path][k + 1]
+        return bx - ax, bz - az
+    gate = PATHS[0][0][0] + (PATHS[0][1][0] - PATHS[0][0][0]) * (34.6 - PATHS[0][0][1]) / (PATHS[0][1][1] - PATHS[0][0][1])
+    fingerpost(gate + 1.55, 35.9, [('Woods & Pond', *leaving(0)), ('Lookout', *leaving(0)), ('Wharf', 0, 1)])
+    gate1 = PATHS[1][0][0] + (PATHS[1][1][0] - PATHS[1][0][0]) * (34.6 - PATHS[1][0][1]) / (PATHS[1][1][1] - PATHS[1][0][1])
+    fingerpost(gate1 + 1.55, 35.9, [('Sandy Beach', *leaving(1)), ('Wharf', 1, .2)])
+    fingerpost(PATHS[2][0][0] - 1.6, PATHS[2][0][1] + .4, [('Rocky Point', *leaving(2)), ('Wharf', -1, .1)])
+    bx, bz = PATHS[0][4]
+    fingerpost(bx + 2.2, bz + 2.4, [('Pond', POND[0] - bx, POND[1] - bz), ('Lookout', *leaving(0, 4)), ('Wharf', *[-v for v in leaving(0, 3)])])
+    # The way onto the jetty, and a board by the slipway.
+    arch_sign('Jetty', -2.75, .75, 46.7, DECK_Y)
+    sx, sy, sz = spots['slip_top']
+    fingerpost(sx - 3.4, sz - 1.2, [('Slipway', 0, 1)])
+
 # ---------------------------------------------------------------- the sea cave in the north cliffs
 CAVE_TH = 286.0
 cave_r = coast_radius(CAVE_TH)
@@ -1685,6 +1829,7 @@ def export_map():
         'doors': {k: [round(v, 3) for v in p] for k, p in doors.items()},
         'spots': spots,
         'lamps': lamps,
+        'signs': SIGNS,
         'center': list(CENTER),
         'coast': [round(coast_radius(a), 2) for a in range(0, 360, 2)],
     }
@@ -1717,6 +1862,7 @@ if __name__ == '__main__':
     sea_cave()
     rocky_point()
     shoreline_rocks()
+    signs()
     m.save('home_island')
     door_leaf()
     export_map()

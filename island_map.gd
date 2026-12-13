@@ -25,6 +25,8 @@ static var lamps: Array = []
 static var cave: Dictionary = {}
 # The pond: [x, z, radius, water level].
 static var pond: Array = []
+# Painted words on the signs: [text, x, y, z, facing, font px, colour].
+static var signs: Array = []
 static var coast := PackedFloat32Array()
 static var center := Vector2.ZERO
 static var loaded := false
@@ -51,6 +53,7 @@ static func load_map() -> void:
 	for p in d.creek: creek.append(Vector2(p[0], p[1]))
 	bridges = d.bridges
 	pond = d.pond
+	signs = d.get("signs", [])
 	for r in d.coast: coast.append(float(r))
 	center = Vector2(d.center[0], d.center[1])
 	# Blockers in a coarse grid so each step checks only the few nearby.

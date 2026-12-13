@@ -154,41 +154,20 @@ func _ready() -> void:
 	add_folk()
 	update_light(630)
 
-# Floating names over the buildings and landmarks, so you can tell at a glance what is where. They fade in as you
-# come within about 30 m and turn to face you.
-const TAGS := [["shack", "Your Shack", 3.4], ["lures", "Lures & Tackle", 3.9], ["fishhouse", "Fish House", 4.2], ["clothes", "Clothing", 3.9],
-	["pets", "Pet Shop", 3.9], ["boats", "Boat Shop", 5.6], ["jetty_board", "Jetty", 2.4], ["slip_top", "Slipway", 2.4], ["bench", "Cleaning bench", 1.9]]
-var tags: Array = []
-
+# The words on the painted signs (hanging shop signs, fingerposts, the jetty arch), one Label3D per face.
 func add_name_tags() -> void:
-	for t in TAGS:
-		var at: Vector3
-		if Map.spots.has(t[0] + "_door"): at = Map.spot(t[0] + "_door")
-		elif t[0] == "fishhouse": at = Map.spot("buyer_front")
-		else: at = Map.spot(t[0])
+	for t in Map.signs:
 		var label := Label3D.new()
-		label.text = t[1]
-		label.font = preload("res://assets/type/LiberationSans-Regular.ttf")
-		label.font_size = 48
-		label.outline_size = 14
-		label.outline_modulate = Color("#173e42e0")
-		label.modulate = Color("#fff2cf")
-		label.pixel_size = .0085
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.no_depth_test = true
-		label.render_priority = 2
-		label.position = at + Vector3(0, float(t[2]), 0)
+		label.text = t[0]
+		label.font = preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
+		label.font_size = int(t[5])
+		label.pixel_size = .0042
+		label.outline_size = 0
+		label.modulate = Color(t[6])
+		label.double_sided = false
+		label.position = Vector3(t[1], t[2], t[3])
+		label.rotation.y = float(t[4])
 		add_child(label)
-		tags.append(label)
-
-func update_tags(you: Vector3, outdoors: bool) -> void:
-	for label in tags:
-		var d: float = Vector2(label.position.x - you.x, label.position.z - you.z).length()
-		# Gone when you're right by it, so it never sits between you and the camera.
-		var a := clampf((34.0 - d) / 8.0, 0.0, 1.0) * clampf((d - 5.0) / 3.0, 0.0, 1.0)
-		label.visible = outdoors and a > 0.01
-		label.modulate.a = a
-		label.outline_modulate.a = a * .88
 
 func style_sign(label: Label3D, px: int) -> void:
 	label.font = preload("res://assets/type/LiberationSerif-BoldItalic.ttf")
