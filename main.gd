@@ -31,7 +31,7 @@ enum Phase { SAIL, CAST, WAIT, BITE, REEL, LANDED }
 const GAIT_CYCLE := 1.05
 const RUN_CYCLE := 1.9
 const WALK_SPEED := 2.2
-const RUN_SPEED := 3.9
+const RUN_SPEED := 5.8  # Rece asked for a faster sprint (was 3.9)
 const STEP_UP := .65
 const JUMP_SPEED := 4.3
 const GRAVITY := 15.0

@@ -307,8 +307,12 @@ def raw_height(x, z):
         ramp_y = lerp(VILLAGE_Y, SLIP_Y1, max(0.0, (z - SLIP_Z0) / (SLIP_Z1 - SLIP_Z0)))
         # West of the ramp the land reaches all the way over to the boardwalk's end, so no inlet is left between.
         side = max(45.0 - x, x - SLIP_X1, 0.0)
-        fade = (1 - ss(2.5, 6.5, side)) * (1 - ss(-.2, -1.6, ramp_y))
+        fade = (1 - ss(3.5, 8.5, side)) * (1 - ss(-.2, -1.6, ramp_y))
         h = max(h, lerp(h, ramp_y - .06, fade))
+    # The yard between the boat shop and the ramp's head is solid, level ground, so the truck's whole run from where
+    # it waits to the top of the ramp is on land (the coast used to cut in there).
+    if 40.0 < x < SLIP_X1 + 9 and 20.0 < z < SLIP_Z0 + .5:
+        h = max(h, lerp(h, VILLAGE_Y, 1 - ss(SLIP_X1 + 3.5, SLIP_X1 + 8.5, x)))
     return h
 
 
@@ -1300,7 +1304,7 @@ def boat_shop():
         m.limb((x, VILLAGE_Y + .1, SLIP_Z0), (x, SLIP_Y1 + .1, SLIP_Z1), .08, .08, '6f5a47', 5)
     spots['slip_top'] = [round((SLIP_X0 + SLIP_X1) / 2, 3), VILLAGE_Y, SLIP_Z0 + 1.0]
     spots['slip_water'] = [round((SLIP_X0 + SLIP_X1) / 2, 3), 0, 57.0]
-    spots['truck_park'] = [58.0, VILLAGE_Y, 30.0]
+    spots['truck_park'] = [55.5, VILLAGE_Y, 28.0]
     # A post with a winch at the slipway head.
     m.stack(SLIP_X1 + .6, VILLAGE_Y, SLIP_Z0 + .5, [(0, .3, .3), (.9, .26, .26)], ['3f5f4a', '3f5f4a'], 8)
     m.limb((SLIP_X1 + .3, VILLAGE_Y + .75, SLIP_Z0 + .5), (SLIP_X1 + .9, VILLAGE_Y + .75, SLIP_Z0 + .5), .16, .16, '30373a', 8)
