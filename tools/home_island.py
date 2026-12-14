@@ -1002,7 +1002,14 @@ def shop(name, cx, z_front, w, d, wall, trim, roof_color, door_dx=0.0, floors=1.
         for z in (z0, z1):
             box((x, (base + top) / 2, z), (.16, top - base + .02, .16), trim)
     # Keep the foundation out of the threshold and the swinging panel.
-    box((cx, base - .07, (z0 + z1) / 2), (w + .1, .14, d + .1), '7d7466')
+    if name == 'shack':
+        # The creek bank falls away at the rear. Tuck the sill inside the siding
+        # and keep its top clear of the level grass at the uphill corner.
+        foot = min(H(x, z) for x in (x0, x1) for z in (z0, z1)) - .12
+        sill = base + .012
+        box((cx, (foot + sill) / 2, (z0 + z1) / 2), (w - .03, sill - foot, d - .03), '7d7466')
+    else:
+        box((cx, base - .07, (z0 + z1) / 2), (w + .1, .14, d + .1), '7d7466')
     hinge = doorway(door_x, z1, base, trim)
     # Windows either side of the door, and one or two in each side wall.
     for wx in (x0 + (door_x - DOOR_W / 2 - x0) / 2, door_x + DOOR_W / 2 + (x1 - door_x - DOOR_W / 2) / 2):
@@ -1158,8 +1165,21 @@ def shack():
     m.stack(x1 + .6, VILLAGE_Y, z1 - 1.0, [(0, .4, .4), (.9, .42, .42), (.95, .38, .38)], ['6b5440', '7a5c40'], 10)
     solid(x1 + .6, z1 - 1.0, .45, .45, True, VILLAGE_Y + 1)
     dx_, dz_ = cx - 1.0, z0 - 2.5
-    m.stack(dx_, VILLAGE_Y, dz_, [(0, 1.7, .55), (.45, 1.8, .7), (.55, 1.5, .5)], ['3f6b6a', '4b7a76', '3f6b6a'], 12)
-    solid(dx_, dz_, 1.8, .7, False, VILLAGE_Y + .55)
+    # Tilt the hull with the bank, bedding only its rim into the uneven grass.
+    bank = H(dx_, dz_)
+    rise_x = (H(dx_ + 1.7, dz_) - H(dx_ - 1.7, dz_)) / 3.4
+    rise_z = (H(dx_, dz_ + .55) - H(dx_, dz_ - .55)) / 1.1
+    rings = []
+    for height, rx, rz in [(0, 1.7, .55), (.45, 1.8, .7), (.55, 1.5, .5)]:
+        ring = []
+        for i in range(12):
+            u, v = rx * cos(pi * i / 6), rz * sin(pi * i / 6)
+            x, z = dx_ + u, dz_ + v
+            y = bank + height + rise_x * u + rise_z * v if height else H(x, z) - .045
+            ring.append((x, y, z))
+        rings.append(ring)
+    m.loft(rings, ['3f6b6a', '4b7a76', '3f6b6a'], .025)
+    solid(dx_, dz_, 1.8, .7, False, max(y for ring in rings for _, y, _ in ring))
     # A washing line from the shack to a pole.
     m.limb((x0 - 2.5, VILLAGE_Y, z1 - 1.5), (x0 - 2.5, VILLAGE_Y + 2.1, z1 - 1.5), .05, .05, '6b4f3a', 5)
     solid(x0 - 2.5, z1 - 1.5, .1, .1, True)
