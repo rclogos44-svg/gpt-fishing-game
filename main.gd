@@ -151,13 +151,7 @@ var xp := 0
 var favours := [0, 0, 0, 0, 0]
 var stove_pick := 0
 var grill_fish := -1
-var grill_side := 0
-var grill_elapsed := 0.0
-const SIDE_TIME := 3.0
-const FLIP_TIME := .55
-var spatula_held := false
-var spatula_start := Vector2.ZERO
-var spatula_delta := Vector2.ZERO
+var grill := preload("res://grill.gd").new()
 var favour_marks: Array = []
 const DISH_ROOM := 8
 # The XP each level needs, from level 1. XP comes from what fills the game, not from repeating the same catch.
@@ -343,6 +337,8 @@ func _ready() -> void:
 	hud.reel = reel
 	hud.game = self
 	canvas.add_child(hud)
+	grill.game = self
+	add_child(grill)
 	add_child(cleaning)
 	cleaning.setup(self, canvas, Map.spot("board"), Map.spot("bench").y)
 	touch.game = self
@@ -593,67 +589,31 @@ func cookable() -> Array:
 		if hold[i] + scaled[i] + fillets[i] > 0: out.append(i)
 	return out
 
-func side_progress() -> float:
-	return clampf((grill_elapsed - (FLIP_TIME if grill_side else 0.0)) / SIDE_TIME, 0., 1.)
-
-func move_spatula(at: Vector2) -> void:
-	var travel := at - spatula_start
-	if grill_side == 0:
-		spatula_delta = Vector2(clampf(travel.x,-48.,48.),clampf(travel.y,-114.,10.))
-	else:
-		spatula_delta = Vector2(clampf(travel.x,-24.,270.),clampf(travel.y,-40.,42.))
-
-func grill_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode in [KEY_ESCAPE, KEY_E]:
-			grill_action(true)
-			card_item = ""
-			ui_tick = 0
-		elif event.keycode in [KEY_ENTER, KEY_SPACE] and side_progress() >= 1.:
-			card_pressed()
-	elif event is InputEventMouseMotion and spatula_held:
-		move_spatula(event.position)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			if hud.grill_cancel().has_point(event.position):
-				card_pressed(true)
-			elif side_progress() >= 1. and hud.grill_grab().has_point(event.position):
-				spatula_start = event.position
-				spatula_held = true
-		elif spatula_held:
-			move_spatula(event.position)
-			var done := spatula_delta.y <= -57. if grill_side == 0 else spatula_delta.x >= 168.
-			spatula_held = false
-			spatula_delta = Vector2.ZERO
-			if done: card_pressed()
-
 func grill_action(second: bool) -> void:
-	if grill_fish < 0:
-		var fish := cookable()
-		if fish.is_empty(): return
-		if second:
-			stove_pick = (stove_pick + 1) % fish.size()
-			return
-		if dishes.size() >= DISH_ROOM:
-			toast("Give a dish away to make room.")
-			return
-		grill_fish = fish[stove_pick % fish.size()]
-		grill_side = 0
-	elif second:
-		grill_fish = -1
-	elif side_progress() < 1.:
+	var fish := cookable()
+	if fish.is_empty() or grill_fish >= 0: return
+	if second:
+		stove_pick = (stove_pick + 1) % fish.size()
 		return
-	elif grill_side == 0:
-		grill_side = 1
-		sound(preload("res://assets/audio/sizzle.wav"), -10)
-	else:
+	if dishes.size() >= DISH_ROOM:
+		toast("Give a dish away to make room.")
+		return
+	grill_fish = fish[stove_pick % fish.size()]
+	grill.begin(cleaning.board_mesh(grill_fish))
+	hud.queue_redraw()
+
+func end_grill(served: bool) -> void:
+	if grill_fish < 0: return
+	if served and grill.ready_to_serve():
 		cook(grill_fish)
-		grill_fish = -1
-		var left := cookable()
-		if not left.is_empty(): stove_pick %= left.size()
-	grill_elapsed = 0.0
-	spatula_held = false
-	spatula_delta = Vector2.ZERO
+		var remaining := cookable()
+		if not remaining.is_empty(): stove_pick %= remaining.size()
+		save_game()
+	grill_fish = -1
+	grill.close()
+	card_item = ""
+	ui_tick = 0
+	refresh_hud()
 
 func cook(fish: int) -> void:
 	if dishes.size() >= DISH_ROOM:
@@ -1370,7 +1330,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if launching or through_door: return
 	if grill_fish >= 0:
-		grill_input(event)
+		grill.handle(event)
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		look_pending = event.pressed and inside == "" and hud.panel == ""
@@ -1510,8 +1470,8 @@ func stride(delta: Vector3) -> bool:
 	if delta.length() < .0001: return false
 	var p: Vector3 = walker.position + delta
 	# The grill by the shack is solid.
-	var grill := world.grill_spot()
-	if Vector2(p.x - grill.x, p.z - grill.z).length() < .75 and Vector2(p.x - grill.x, p.z - grill.z).length() < Vector2(walker.position.x - grill.x, walker.position.z - grill.z).length(): return false
+	var hearth := world.grill_spot()
+	if Vector2(p.x - hearth.x, p.z - hearth.z).length() < .75 and Vector2(p.x - hearth.x, p.z - hearth.z).length() < Vector2(walker.position.x - hearth.x, walker.position.z - hearth.z).length(): return false
 	var y := Map.ground(p.x, p.z)
 	if y < 0:
 		var past: Vector3 = p + delta.normalized() * .22
@@ -1741,10 +1701,9 @@ func _physics_process(dt: float) -> void:
 	clock += dt
 	update_world(dt)
 	if grill_fish >= 0:
-		var was_ready := side_progress() >= 1.
-		grill_elapsed += dt
-		if not was_ready and side_progress() >= 1.: sound(CHIME, -19)
+		grill.advance(dt)
 		hud.queue_redraw()
+		return
 	world.animate(dt)
 	if cleaning.active:
 		cleaning.advance(dt)

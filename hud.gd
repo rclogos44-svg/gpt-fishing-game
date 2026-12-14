@@ -317,95 +317,38 @@ func draw_reel() -> void:
 func card_rect() -> Rect2:
 	return Rect2(size.x - 404, size.y - 350, 380, 258)
 
-func grill_origin() -> Vector2:
-	return size*.5 - Vector2(300,209)
-
 func grill_cancel() -> Rect2:
-	return Rect2(grill_origin()+Vector2(490,14),Vector2(88,38))
-
-func grill_grab() -> Rect2:
-	return Rect2(grill_origin()+Vector2(107,143 if game.grill_side else 207),Vector2(172,181 if game.grill_side else 132))
-
-func draw_spatula(at: Vector2, lit: bool) -> void:
-	draw_set_transform(at, -.12, Vector2(1,.77))
-	var silver := Color("#e3ebdd") if lit else Color("#b3bdb9")
-	box(Rect2(-6,14,12,61),silver,4)
-	box(Rect2(-14,58,28,72),Color("#623824"),10)
-	box(Rect2(-11,59,22,66),Color("#b66c3b"),8)
-	for y in [67,114]: draw_circle(Vector2(0,y),3,GOLD)
-	box(Rect2(-35,-24,70,56),Color("#829597"),10)
-	box(Rect2(-35,-27,70,54),silver,9)
-	for x in [-20,-10,0,10,20]: box(Rect2(x-2,-17,5,32),Color("#46555a"),2)
-	draw_set_transform(Vector2.ZERO)
+	return Rect2(size.x-130,22,106,46)
 
 func draw_grill() -> void:
-	var o := grill_origin()
-	var c := size*.5
-	var side: int = game.grill_side
-	var progress: float = game.side_progress()
-	var ready := progress >= 1.
-	var t: float = game.grill_elapsed
-	var held: bool = game.spatula_held
-	var delta: Vector2 = game.spatula_delta
-	draw_rect(Rect2(Vector2.ZERO,size),Color("#0a212694"))
-	box(Rect2(o,Vector2(600,418)),SHEET,20)
-	ink("Grandad’s grill",o+Vector2(24,44),30,INK,title_font)
-	box(grill_cancel(),LINE,9)
-	centered("Cancel",grill_cancel().get_center(),o.y+39,16,INK,sans)
-	var grate := Rect2(o+Vector2(20,65),Vector2(560,268))
-	box(grate,Color("#9c5b38"),14)
-	for i in 7:
-		box(Rect2(o+Vector2(22,67+i*38),Vector2(556,36)),Color("#bc8051") if i%2 else Color("#b07549"),6)
-	box(Rect2(o+Vector2(33,78),Vector2(310,242)),Color("#39484a"),16)
-	box(Rect2(o+Vector2(42,87),Vector2(292,224)),Color("#342a29"),11)
-	for i in 42:
-		var ember := o + Vector2(65+(i%7)*41,108+(i/7)*36)
-		draw_circle(ember,13+2*sin(i+t*3),Color("#8d4535").lerp(Color("#f39143"),.5+.42*sin(i*2+t*3)))
-	for i in 18:
-		var a := o+Vector2(52+i*16,86)
-		draw_line(a,a+Vector2(0,226),Color("#232d31"),11)
-		draw_line(a,a+Vector2(0,226),Color("#495454"),7)
-	var plate := o+Vector2(459,183)
-	draw_circle(plate+Vector2(2,6),105,Color("#784b34"),true,-1,true)
-	draw_circle(plate,105,Color("#fcf4d9"),true,-1,true)
-	draw_circle(plate,96,Color("#64968d"),false,4,true)
-	draw_circle(plate,81,Color("#e7debf"),true,-1,true)
-	for offset in [Vector2(8,62),Vector2(35,54)]:
-		draw_circle(plate+offset,18,Color("#ffcb52"),true,-1,true)
-		draw_circle(plate+offset,15,PAPER,false,2,true)
-		for a in 6: draw_line(plate+offset,plate+offset+Vector2.from_angle(a*TAU/6)*14,PAPER,1.5,true)
-	var fish := o+Vector2(188,164)
-	var flip := smoothstep(0.,game.FLIP_TIME,t) if side else 0.
-	var lift := sin(flip*PI)
-	var tool := fish+Vector2(0,lerpf(65.,14.,flip))+delta
-	if ready and not held:
-		var step := Vector2.UP if not side else Vector2.RIGHT
-		var arrow := fish + (Vector2(99,65) if not side else Vector2(101,0)) + step*5*sin(t*5)
-		var crossbar := step.orthogonal()*9
-		draw_line(arrow-step*20,arrow+step*16,GOLD,5,true)
-		draw_polyline(PackedVector2Array([arrow+crossbar,arrow+step*16,arrow-crossbar]),GOLD,5,true)
-	draw_spatula(tool,ready)
-	var pos := fish + Vector2(0,-47*lift)
-	if side and held: pos += delta
-	var brown := flip if side else progress*.3
-	draw_set_transform(pos, .18*sin(flip*TAU),Vector2(1,maxf(.025,absf(cos(PI*flip)))))
-	draw_texture_rect(portraits[game.grill_fish],Rect2(-97,-48,194,96),false,Color.WHITE.lerp(Color(2.55,1.45,.72),brown))
-	if side and flip>.5:
-		for x in [-29,-6,17]:
-			draw_line(Vector2(x,-11),Vector2(x+11,12),Color("#573326c0"),4,true)
-	draw_set_transform(Vector2.ZERO)
-	for i in 4:
-		var age := fmod(t*.61+i*.25,1.)
-		var puff := pos+Vector2(-45+i*29+5*sin(7*age),-24-age*45)
-		draw_arc(puff,6+age*3,-1.2,1.1,12,Color(1,1,.93,.65*(1-age)),2,true)
-	var bar := Rect2(o+Vector2(26,350),Vector2(548,8))
-	box(bar,LINE,4)
-	if progress>.01: box(Rect2(bar.position,Vector2(bar.size.x*progress,8)),Color("#468372") if ready else Color("#dc9346"),4)
-	var hint := "Side %d of 2   ·   %d s" % [side+1,ceili((1.-progress)*game.SIDE_TIME)]
-	if ready:
-		hint = "Drag the fish onto the plate" if side else "Slide the spatula up to flip"
-		if not touch_mode: hint += "   ·   Space"
-	centered(hint,c,o.y+392,19,INK,sans)
+	var g = game.grill
+	var o := Vector2(size.x*.5-236,22)
+	box(Rect2(o,Vector2(472,68)),NAVY,15)
+	for i in 2:
+		var x := o.x+20+i*164
+		var active: bool = g.flips%2 == i and not g.held and g.air<=0 and g.serving<=0
+		var amount: float = g.times[i]/g.SIDE_TIME
+		ink("Side " + ("A" if i == 0 else "B"),Vector2(x,o.y+27),16,GOLD if active else PAPER)
+		var label := "Done" if amount >= 1. else "%.1f s" % (g.SIDE_TIME-g.times[i])
+		ink(label,Vector2(x+87,o.y+27),14,PAPER)
+		box(Rect2(x,o.y+40,136,8),Color("#53706b"),4)
+		if amount > .01: box(Rect2(x,o.y+40,136*amount,8),Color("#8ae1b2") if amount>=1. else GOLD,4)
+	var badge := o+Vector2(401,34)
+	centered("Flips",badge,o.y+27,15,PAPER,sans)
+	centered("%d / 2" % g.flips if g.flips < 2 else str(g.flips),badge,o.y+52,22,GOLD if g.flips<2 else Color("#8ae1b2"),title_font)
+	box(grill_cancel(),NAVY,12)
+	centered("Cancel",grill_cancel().get_center(),grill_cancel().position.y+29,17,PAPER,sans)
+	var hint := "Lift the fish and flick up to flip"
+	if g.ready_to_serve(): hint = "Drag to the plate or flip again"
+	elif g.held: hint = "Flick up to flip   ·   Release to set down"
+	elif g.times[g.flips%2]>=g.SIDE_TIME: hint = "Flip to cook the other side"
+	if not touch_mode and not g.held:
+		hint += "    ·    Enter to serve" if g.ready_to_serve() else "    ·    Scroll to rotate"
+	if g.hint_time>0: hint = g.hint
+	if g.serving>0: hint = "Served!"
+	var w := sans.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x+42.
+	box(Rect2((size.x-w)*.5,size.y-70,w,46),NAVY,14)
+	centered(hint,size*.5,size.y-41,18,PAPER,sans)
 
 func draw_card() -> void:
 	var r := card_rect()
