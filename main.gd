@@ -134,6 +134,7 @@ var turn_from := 0.0
 var money := 20
 var day_minutes := 540.0
 var hold: Array = []
+var favorites: Array[bool] = []
 var scaled: Array = []
 var fillets: Array = []
 var counts: Array = []
@@ -428,8 +429,10 @@ func actor() -> Node3D:
 # ---------------------------------------------------------------- saving
 func load_game() -> void:
 	logbook.load(SAVE_PATH)
+	favorites.resize(Catalog.COUNT)
 	for i in Catalog.COUNT:
 		var key: String = Catalog.KEYS[i]
+		favorites[i] = logbook.get_value("favorites", key, false)
 		hold[i] = maxi(0, logbook.get_value("cooler", key, 0))
 		scaled[i] = maxi(0, logbook.get_value("scaled", key, 0))
 		fillets[i] = maxi(0, logbook.get_value("fillets", key, 0))
@@ -490,6 +493,7 @@ func load_game() -> void:
 func save_game() -> void:
 	for i in Catalog.COUNT:
 		var key: String = Catalog.KEYS[i]
+		logbook.set_value("favorites", key, favorites[i])
 		logbook.set_value("cooler", key, hold[i])
 		logbook.set_value("scaled", key, scaled[i])
 		logbook.set_value("fillets", key, fillets[i])
@@ -515,10 +519,28 @@ func cooler_load() -> int:
 func cooler_full() -> bool:
 	return cooler_load() >= Catalog.COOLER_ROOM
 
-func cargo_value() -> int:
-	var value := 0
-	for i in Catalog.COUNT: value += roundi((hold[i] + scaled[i] * Catalog.SCALED_PRICE + fillets[i] * Catalog.FILLET_PRICE) * Catalog.PRICE[i])
-	return value
+func toggle_favorite(i: int) -> void:
+	favorites[i] = not favorites[i]
+	save_game()
+	refresh_hud()
+	toast("%s  ·  %s" % [Catalog.NAMES[i], "Protected from sale" if favorites[i] else "Available to sell"], 1.8)
+
+# The buyer displays and purchases only the stacks in this quote.
+func sale_quote() -> Dictionary:
+	var quote := {"ids": [], "whole": 0, "scaled": 0, "fillets": 0, "count": 0, "value": 0, "kept": 0}
+	for i in Catalog.COUNT:
+		var n: int = hold[i] + scaled[i] + fillets[i]
+		if n == 0: continue
+		if favorites[i]:
+			quote.kept += n
+			continue
+		quote.ids.append(i)
+		quote.whole += hold[i]
+		quote.scaled += scaled[i]
+		quote.fillets += fillets[i]
+		quote.count += n
+		quote.value += roundi((hold[i] + scaled[i] * Catalog.SCALED_PRICE + fillets[i] * Catalog.FILLET_PRICE) * Catalog.PRICE[i])
+	return quote
 
 func grip() -> float:
 	return Catalog.GRIP[lure]
@@ -546,7 +568,9 @@ func next_goal() -> Array:
 		var f: Dictionary = FOLK[i]
 		if favours[i] == 1 and in_cooler(f.wants):
 			return ["Visit " + f.name, f.get("location", "Bring the " + Catalog.NAMES[f.wants].to_lower())]
-	if cooler_full(): return ["Sell your catch", "Fish House on the wharf"]
+	if cooler_full():
+		if sale_quote().count == 0: return ["Cooler full", "Unstar a fish to sell it"]
+		return ["Sell your catch", "Fish House on the wharf"]
 	for i in FOLK.size():
 		if favours[i] == 1:
 			var waters := ["Sandy beach", "Pond or creek", "Harbour at night", "Harbour or rocky point", "Hilltop pond"]
@@ -1072,19 +1096,16 @@ func card_text() -> Dictionary:
 				lines = [f.hello, f.after]
 				if not dishes.is_empty(): button = "Give %s" % Catalog.dish_name(dishes[0])
 		"buyer":
-			var whole := 0
-			var clean := 0
-			var cut := 0
-			for i in Catalog.COUNT:
-				whole += hold[i]
-				clean += scaled[i]
-				cut += fillets[i]
+			var sale := sale_quote()
 			title = "Fish buyer"
-			if whole + clean + cut == 0:
+			if sale.count == 0 and sale.kept > 0:
+				lines = ["All your fish are favorites.", "Tap a starred fish in your backpack to make it available for sale."]
+			elif sale.count == 0:
 				lines = ["Your cooler is empty.", "Bring me fish, whole or cleaned.", "Scaled fish fetch more, fillets most."]
 			else:
-				lines = ["In your cooler: %d" % (whole + clean + cut), "Whole %d   ·   Scaled %d   ·   Fillets %d" % [whole, clean, cut], "Scale and fillet at the bench for more."]
-				button = "Sell all  ·  %d coins" % cargo_value()
+				lines = ["For sale  ·  %d fish" % sale.count, "Whole %d   ·   Scaled %d   ·   Fillets %d" % [sale.whole, sale.scaled, sale.fillets]]
+				lines.append("%d starred fish will stay in your cooler." % sale.kept if sale.kept else "Star fish in your backpack to keep them.")
+				button = "Sell %d fish  ·  %d coins" % [sale.count, sale.value]
 		"lure":
 			var k := int(parts[1])
 			title = Catalog.LURES[k]
@@ -1170,17 +1191,16 @@ func card_pressed(second := false) -> void:
 				sound(CHIME, -14)
 				toast("%s gave you %d coins for the %s" % [f.name, thanks, Catalog.dish_name(dish).to_lower()])
 		"buyer":
-			var value := cargo_value()
-			if value <= 0: return
-			var n := cooler_load()
-			money += value
-			for i in Catalog.COUNT:
+			var sale := sale_quote()
+			if sale.count == 0: return
+			money += sale.value
+			for i in sale.ids:
 				hold[i] = 0
 				scaled[i] = 0
 				fillets[i] = 0
 			card_item = ""
 			sound(CHIME, -12)
-			toast("Sold %d fish for %d coins" % [n, value])
+			toast("Sold %d fish for %d coins" % [sale.count, sale.value])
 		"lure":
 			var k := int(parts[1])
 			if not lures_owned[k]:
@@ -1639,7 +1659,7 @@ func land_catch() -> void:
 		biggest_lure[target] = lure
 	release_catch = cooler_full()
 	if release_catch:
-		toast("Your cooler is full: the %s swims off. Sell at the fish house." % Catalog.NAMES[target], 4.0)
+		toast("Cooler full  ·  The %s swam away." % Catalog.NAMES[target], 4.0)
 	else:
 		hold[target] += 1
 		var line := "%s  ·  %s" % [Catalog.NAMES[target], Catalog.weight_text(kg)]

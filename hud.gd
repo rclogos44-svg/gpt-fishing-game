@@ -46,6 +46,7 @@ var card_button2 := Rect2()
 # "" or "map", "backpack", "journal".
 var panel := ""
 var selected := 0
+var cooler_page := 0
 # Clickable bits of the open panel: [rect, what].
 var hits: Array = []
 
@@ -459,6 +460,13 @@ func cooked_tile(r: Rect2, kind: int, n: int) -> void:
 	draw_string(sans, r.position + Vector2(0, 52), Catalog.DISH_STYLE[Catalog.RANK[kind]] + " " + NAMES[kind].split(" ")[-1].to_lower(), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, INK)
 	draw_string(sans, r.position + Vector2(0, 66), "×%d  cooked" % n, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, Color("#7a4a26"))
 
+func star(at: Vector2, marked: bool) -> void:
+	var pts := PackedVector2Array()
+	for j in 10:
+		pts.append(at + Vector2.from_angle(-PI*.5 + j*PI/5.) * (8.5 if j%2 == 0 else 4.2))
+	draw_circle(at,11,INK if marked else PAPER,true,-1,true)
+	draw_colored_polygon(pts,GOLD if marked else Color("#a49980"))
+
 func draw_backpack() -> void:
 	var w := 720.0
 	var h := 520.0
@@ -480,23 +488,31 @@ func draw_backpack() -> void:
 	var tiles: Array = []
 	for f in fish: tiles.append(["raw", f])
 	for d in cooked: tiles.append(["dish", [d, cooked[d]]])
-	var shown_tiles := mini(tiles.size(), 12)
+	var pages := maxi(1, ceili(tiles.size()/12.))
+	cooler_page = mini(cooler_page,pages-1)
+	if pages > 1:
+		button(Rect2(origin+Vector2(205,60),Vector2(120,32)), "Page %d / %d  ›" % [cooler_page+1,pages], "more_fish")
+	elif not fish.is_empty():
+		ink("Tap fish to star",origin+Vector2(209,83),14,MUTED)
+	var shown_tiles := mini(tiles.size()-cooler_page*12, 12)
 	for k in shown_tiles:
 		var r := Rect2(origin + Vector2(20 + (k % 4) * 78, 98 + (k / 4) * 74), Vector2(74, 70))
-		var t: Array = tiles[k]
+		var t: Array = tiles[cooler_page*12+k]
 		var f: Array = t[1]
 		if t[0] == "raw":
-			box(r, Color("#e9dcbb"), 7)
+			var marked: bool = game.favorites[f[0]]
+			if marked: box(r.grow(1),INK,8)
+			box(r, Color("#f3d49a") if marked else Color("#e9dcbb"), 7)
+			hits.append([r,"star:%d" % f[0]])
 			draw_texture_rect(portraits[f[0]], Rect2(r.position + Vector2(5, 6), Vector2(64, 32)), false)
 			draw_string(sans, r.position + Vector2(0, 52), NAMES[f[0]].split(" ")[-1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
+			star(r.position+Vector2(61,12),marked)
 			var sub := "×%d" % f[1]
 			if f[4] > 0: sub += "  fillet"
 			elif f[3] > 0: sub += "  scaled"
 			draw_string(sans, r.position + Vector2(0, 66), sub, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, MUTED)
 		else:
 			cooked_tile(r, f[0], f[1])
-	if tiles.size() > shown_tiles:
-		ink("+%d more" % (tiles.size() - shown_tiles), origin + Vector2(250, 98 + 3 * 74 + 10), 12, MUTED)
 	var y := 98.0 + maxf(1.0, ceilf(shown_tiles / 4.0)) * 74.0 + 14.0
 	ink("Dishes  %d / %d" % [game.dishes.size(), game.DISH_ROOM], origin + Vector2(24, y), 16, INK)
 	if game.dishes.is_empty(): ink("Cook fish on the grill by your shack.", origin + Vector2(24, y + 20), 13, MUTED)
@@ -577,6 +593,7 @@ func draw_journal() -> void:
 		draw_texture_rect(portraits[i], Rect2(r.position + Vector2(2, 4), Vector2(50, 25)), false, Color.WHITE if known else Color(0.09, 0.24, 0.26, .45))
 		ink(NAMES[i] if known else "?", r.position + Vector2(56, 15), 12, INK)
 		ink(("%d caught" % counts[i]) if known else "", r.position + Vector2(56, 29), 11, MUTED)
+		if game.favorites[i]: star(r.position+Vector2(12,12),true)
 		hits.append([r, "fish:%d" % i])
 	draw_line(origin + Vector2(541, 65), origin + Vector2(541, h - 20), LINE, 1)
 	var right := origin + Vector2(557, 66)
@@ -590,6 +607,11 @@ func draw_journal() -> void:
 		var kg: float = game.biggest[selected]
 		var by: int = game.biggest_lure[selected]
 		ink("Biggest %s%s" % [Catalog.weight_text(kg), (" on the " + Catalog.LURES[by].replace("Grandad's ", "").to_lower()) if by >= 0 else ""], right + Vector2(4, 252), 15, INK)
+	if known or game.favorites[selected]:
+		var marked: bool = game.favorites[selected]
+		var fav := Rect2(right+Vector2(0,330),Vector2(280,38))
+		button(fav, "Unfavorite  ·  Allow sale" if marked else "Favorite  ·  Prevent sale", "star:%d" % selected)
+		star(fav.position+Vector2(24,19),marked)
 	wrap_text(Catalog.HINTS[selected], right + Vector2(4, 284), 272, 14)
 
 func split_rows(text: String, width: float, px: int) -> Array:
@@ -623,6 +645,8 @@ func click(pos: Vector2) -> bool:
 		var what: String = hit[1]
 		if what == "close": panel = ""
 		elif what == "journal": panel = "journal"
+		elif what == "more_fish": cooler_page = 1-cooler_page
+		elif what.begins_with("star:"): game.toggle_favorite(int(what.substr(5)))
 		elif what == "music":
 			game.music_on = not game.music_on
 			game.music.stream_paused = not game.music_on

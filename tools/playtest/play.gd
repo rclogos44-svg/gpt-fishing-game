@@ -90,7 +90,7 @@ func run() -> void:
 	await key(KEY_ENTER)
 	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
-	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea"]:
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
 	# Let the mixer release active streams before shutting the test tree down.
@@ -772,3 +772,47 @@ func bea() -> void:
 	check(game.favours[1] == 1 and game.next_goal()[1].contains("Boat Shop"), "Bea should accept a meal and show the return location")
 	await click(game.hud.card_button.get_center())
 	check(game.favours[1] == 2 and game.lures_owned[5], "Bea should trade a striped perch for the Glimmer fly")
+
+func favorites() -> void:
+	game.card_item = ""
+	game.hud.panel = ""
+	game.hold.fill(0)
+	game.scaled.fill(0)
+	game.fillets.fill(0)
+	game.favorites.fill(false)
+	game.dishes.clear()
+	await place(game.Map.spot("buyer_front"), PI)
+	for i in 13: game.hold[i] = 1
+	game.counts[12] = 1
+	game.scaled[12] = 1
+	game.fillets[12] = 1
+	await key(KEY_B)
+	await click(find_hit("more_fish").get_center())
+	await click(find_hit("star:12").get_center())
+	check(game.favorites[12], "star a stack on the second page")
+	await shot("favorite_fish")
+	await key(KEY_ESCAPE)
+	game.favorites[12] = false
+	game.load_game()
+	check(game.favorites[12], "restore favorite from save")
+	game.hold[12] += 1
+	await key(KEY_E)
+	var before: int = game.money
+	var expected := 0
+	for i in 12: expected += game.Catalog.PRICE[i]
+	check(game.sale_quote().value == expected and game.sale_quote().kept == 4, "quote excludes all forms and new catches of favorites")
+	await shot("favorite_sale")
+	await click(game.hud.card_button.get_center())
+	check(game.money == before + expected and game.cooler_load() == 4, "pay only for unstarred fish")
+	await key(KEY_E)
+	check(game.hud.card_button.size == Vector2.ZERO, "all-starred cooler has no sale button")
+	game.card_pressed()
+	check(game.money == before + expected and game.hold[12] == 2 and game.scaled[12] == 1 and game.fillets[12] == 1, "buyer cannot sell favorites")
+	await key(KEY_J)
+	await click(find_hit("fish:12").get_center())
+	await shot("favorite_journal")
+	await click(find_hit("star:12").get_center())
+	await key(KEY_J)
+	check(not game.favorites[12], "unstar from journal")
+	await click(game.hud.card_button.get_center())
+	check(game.cooler_load() == 0 and game.money > before + expected, "unstarred fish can be sold again")
