@@ -45,7 +45,7 @@ func _process(_dt: float) -> void:
 # The buttons that make sense right now: [id, label, rect].
 func layout() -> Array:
 	var out: Array = []
-	if hud.title_open: return out
+	if hud.title_open or game.grill_fish >= 0: return out
 	var right := size.x - 24.0
 	var bottom := size.y - 96.0
 	var main := ""

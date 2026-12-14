@@ -88,10 +88,15 @@ func run() -> void:
 	await frames(5)
 	await shot("title")
 	await key(KEY_ENTER)
+	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
 	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
+	# Let the mixer release active streams before shutting the test tree down.
+	for player in game.find_children("*", "AudioStreamPlayer", true, false):
+		player.stop()
+	await frames(5)
 	print("play: %d/%d checks passed, %d/%d pictures saved to %s" % [passed, checks, saved, shots, out])
 	quit()
 
@@ -420,15 +425,39 @@ func shack() -> void:
 		if picked == 11: await click(game.hud.card_button2.get_center())
 		await click(game.hud.card_button.get_center())
 		check(game.grill_fish >= 0, "Cook should light the grill")
-		game.grill_elapsed = 0
-		game.card_pressed()
-		check(game.grill_side == 0 and game.cooler_load() == fish_before, "a missed flip should keep the fish")
-		await shot("grill_flip")
-		game.grill_elapsed = .9
 		await key(KEY_SPACE)
+		check(game.grill_side == 0 and game.cooler_load() == fish_before, "an early flip should keep the fish")
+		await wait(game.SIDE_TIME)
+		await shot("grill_flip")
+		var grip: Vector2 = game.hud.grill_grab().get_center()
+		await click(grip)
+		check(game.grill_side == 0, "tapping should not flip without a drag")
+		await button(MOUSE_BUTTON_LEFT,true,grip)
+		var slide := InputEventMouseMotion.new()
+		slide.position = grip - Vector2(0,84)
+		slide.button_mask = MOUSE_BUTTON_MASK_LEFT
+		await send(slide)
+		check(game.spatula_held and game.spatula_delta.y < -57, "spatula should follow the mouse")
+		await button(MOUSE_BUTTON_LEFT,false,slide.position)
 		check(game.grill_side == 1 and game.cooler_load() == fish_before, "flip before plating")
-		game.grill_elapsed = .9
-		await click(game.hud.card_button.get_center())
+		await wait(game.SIDE_TIME + game.FLIP_TIME)
+		await shot("grill_serve")
+		var tap := InputEventScreenTouch.new()
+		tap.position = game.hud.grill_grab().get_center()
+		tap.pressed = true
+		await send(tap)
+		var drag := InputEventScreenDrag.new()
+		drag.position = tap.position + Vector2(251,0)
+		drag.relative = Vector2(251,0)
+		await send(drag)
+		check(game.spatula_delta.x >= 168., "touch should move the cooked fish to the plate")
+		await shot("grill_plate")
+		tap.pressed = false
+		tap.position = drag.position
+		await send(tap)
+		game.touch.shown = false
+		game.hud.touch_mode = false
+		check(game.next_goal()[0] == "Feed Old Tom", "guide should notice the prepared dish")
 		check(game.dishes.size() == dishes_before + 1 and game.cooler_load() == fish_before - 1, "Cook it should turn a fish into a dish")
 		game.card_item = ""
 		game.hud.panel = "backpack"
@@ -445,6 +474,7 @@ func shack() -> void:
 		await frames(4)
 		await shot("folk_tom")
 		await click(game.hud.card_button.get_center())
+		check(game.next_goal()[0] == "Visit Old Tom", "guide should notice a requested fish already in the cooler")
 		check(game.favours[0] == 1, "giving Old Tom a dish should start his favour")
 		await frames(3)
 		await shot("folk_tom_ask")

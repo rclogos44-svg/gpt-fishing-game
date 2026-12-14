@@ -153,9 +153,11 @@ var stove_pick := 0
 var grill_fish := -1
 var grill_side := 0
 var grill_elapsed := 0.0
-var grill_tip := ""
-const READY_LOW := .46
-const READY_HIGH := .84
+const SIDE_TIME := 3.0
+const FLIP_TIME := .55
+var spatula_held := false
+var spatula_start := Vector2.ZERO
+var spatula_delta := Vector2.ZERO
 var favour_marks: Array = []
 const DISH_ROOM := 8
 # The XP each level needs, from level 1. XP comes from what fills the game, not from repeating the same catch.
@@ -542,6 +544,38 @@ func next_level_xp() -> int:
 	var n := level()
 	return LEVEL_XP[n] if n < LEVEL_XP.size() else -1
 
+# Derive the next useful step from the save, including favours started out of order.
+func next_goal() -> Array:
+	for i in FOLK.size():
+		var f: Dictionary = FOLK[i]
+		if favours[i] == 1 and in_cooler(f.wants):
+			return ["Visit " + f.name, "Bring the " + Catalog.NAMES[f.wants].to_lower()]
+	if cooler_full(): return ["Sell your catch", "Fish House on the wharf"]
+	for i in FOLK.size():
+		if favours[i] == 1:
+			var waters := ["Sandy beach", "Pond or creek", "Harbour at night", "Harbour or rocky point", "Hilltop pond"]
+			return ["Catch a " + Catalog.NAMES[FOLK[i].wants].to_lower(), waters[i]]
+	for i in FOLK.size():
+		var f: Dictionary = FOLK[i]
+		if favours[i] != 0 or level() < f.level: continue
+		if not dishes.is_empty(): return ["Feed " + f.name, "By the jetty" if i == 0 else "Look for the gold !"]
+		if cooler_load() > 0: return ["Cook a fish", "Grill beside your shack"]
+		return ["Catch your first fish" if counts.max() == 0 else "Catch a fish for " + f.name, "Cast from the jetty or boat"]
+	if level() < FOLK.size():
+		return ["Reach level %d" % (level()+1), "Find new fish or beat records"]
+	if not built.has("basement"):
+		if money < BUILDS[0].cost: return ["Save for an aquarium", "%d / %d coins" % [money, BUILDS[0].cost]]
+		return ["Build an aquarium", "Use the plans in your shack"]
+	if tank_fish.is_empty():
+		if not tank_ready().is_empty(): return ["Stock your aquarium", "Visit your basement"]
+		return ["Catch a small tank fish", "Keep it whole"]
+	if counts.has(0): return ["Find a new species", "%d / %d in your journal" % [Catalog.COUNT-counts.count(0), Catalog.COUNT]]
+	for plan in BUILDS:
+		if build_blocked(plan) == "":
+			return [plan.name, "Shack plans  ·  %d coins" % plan.cost]
+	if next_level_xp() > 0: return ["Reach level %d" % (level()+1), "Beat your fishing records"]
+	return []
+
 func gain_xp(amount: int, why := "") -> void:
 	var before := level()
 	xp += amount
@@ -559,8 +593,39 @@ func cookable() -> Array:
 		if hold[i] + scaled[i] + fillets[i] > 0: out.append(i)
 	return out
 
-func heat() -> float:
-	return .5 - .5*cos(grill_elapsed * 1.88)
+func side_progress() -> float:
+	return clampf((grill_elapsed - (FLIP_TIME if grill_side else 0.0)) / SIDE_TIME, 0., 1.)
+
+func move_spatula(at: Vector2) -> void:
+	var travel := at - spatula_start
+	if grill_side == 0:
+		spatula_delta = Vector2(clampf(travel.x,-48.,48.),clampf(travel.y,-114.,10.))
+	else:
+		spatula_delta = Vector2(clampf(travel.x,-24.,270.),clampf(travel.y,-40.,42.))
+
+func grill_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_ESCAPE, KEY_E]:
+			grill_action(true)
+			card_item = ""
+			ui_tick = 0
+		elif event.keycode in [KEY_ENTER, KEY_SPACE] and side_progress() >= 1.:
+			card_pressed()
+	elif event is InputEventMouseMotion and spatula_held:
+		move_spatula(event.position)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if hud.grill_cancel().has_point(event.position):
+				card_pressed(true)
+			elif side_progress() >= 1. and hud.grill_grab().has_point(event.position):
+				spatula_start = event.position
+				spatula_held = true
+		elif spatula_held:
+			move_spatula(event.position)
+			var done := spatula_delta.y <= -57. if grill_side == 0 else spatula_delta.x >= 168.
+			spatula_held = false
+			spatula_delta = Vector2.ZERO
+			if done: card_pressed()
 
 func grill_action(second: bool) -> void:
 	if grill_fish < 0:
@@ -576,8 +641,7 @@ func grill_action(second: bool) -> void:
 		grill_side = 0
 	elif second:
 		grill_fish = -1
-	elif heat() < READY_LOW or heat() > READY_HIGH:
-		grill_tip = "A little cool" if heat() < READY_LOW else "A little hot"
+	elif side_progress() < 1.:
 		return
 	elif grill_side == 0:
 		grill_side = 1
@@ -588,7 +652,8 @@ func grill_action(second: bool) -> void:
 		var left := cookable()
 		if not left.is_empty(): stove_pick %= left.size()
 	grill_elapsed = 0.0
-	grill_tip = ""
+	spatula_held = false
+	spatula_delta = Vector2.ZERO
 
 func cook(fish: int) -> void:
 	if dishes.size() >= DISH_ROOM:
@@ -1305,15 +1370,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if launching or through_door: return
 	if grill_fish >= 0:
-		if event is InputEventKey and event.pressed and not event.echo:
-			if event.keycode in [KEY_ESCAPE, KEY_E]:
-				grill_fish = -1
-				card_item = ""
-				ui_tick = 0
-			elif event.keycode in [KEY_ENTER, KEY_SPACE]: card_pressed()
-		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			if hud.card_button2.has_point(event.position): card_pressed(true)
-			elif hud.card_rect().has_point(event.position): card_pressed()
+		grill_input(event)
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		look_pending = event.pressed and inside == "" and hud.panel == ""
@@ -1684,7 +1741,9 @@ func _physics_process(dt: float) -> void:
 	clock += dt
 	update_world(dt)
 	if grill_fish >= 0:
+		var was_ready := side_progress() >= 1.
 		grill_elapsed += dt
+		if not was_ready and side_progress() >= 1.: sound(CHIME, -19)
 		hud.queue_redraw()
 	world.animate(dt)
 	if cleaning.active:
@@ -1835,6 +1894,7 @@ func update_world(dt: float) -> void:
 	refresh_hud()
 
 func refresh_hud() -> void:
+	hud.quest = next_goal()
 	hud.time_text = "%02d:%02d" % [int(day_minutes) / 60, int(day_minutes) % 60]
 	hud.money = money
 	hud.active_slot = active_slot
