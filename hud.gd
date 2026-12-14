@@ -620,8 +620,8 @@ func draw_journal() -> void:
 	var back := Rect2(origin + Vector2(w - 196, 16), Vector2(94, 30))
 	button(back, "Backpack", "backpack")
 	for i in Catalog.COUNT:
-		# Three columns of ten: sea fish, then fresh water at the end.
-		var r := Rect2(origin + Vector2(18 + (i / 10) * 174, 62 + (i % 10) * 34.5), Vector2(171, 33))
+		# Eleven rows per column leave the right-hand preview clear.
+		var r := Rect2(origin + Vector2(18 + (i / 11) * 174, 62 + (i % 11) * 34.5), Vector2(171, 33))
 		if selected == i: box(r, Color("#d7dec4"), 5)
 		var known: bool = counts[i] > 0
 		draw_texture_rect(portraits[i], Rect2(r.position + Vector2(2, 4), Vector2(50, 25)), false, Color.WHITE if known else Color(0.09, 0.24, 0.26, .45))

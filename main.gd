@@ -1504,7 +1504,10 @@ func update_camera(dt: float) -> void:
 	if through_door: eye = (frame + Vector3(0, 1.15, 0)).lerp(eye, camera_pull)
 	else: eye = keep_camera_clear(actor().position + Vector3(0, 1.15, 0), eye, dt)
 	eye.y = maxf(eye.y, .6)
-	if inside == "": eye.y = maxf(eye.y, Map.terrain(eye.x, eye.z) + .45)
+	# On the water the cliff height is the ground ABOVE the cavern.
+	# The camera probe already keeps the lens off its walls and ceiling.
+	if inside == "" and (walking or not Map.in_cave(eye.x,eye.z,1.0)):
+		eye.y = maxf(eye.y, Map.terrain(eye.x, eye.z) + .45)
 	camera.position = eye
 	camera.look_at(aim)
 

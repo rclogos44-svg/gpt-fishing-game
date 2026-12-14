@@ -482,6 +482,8 @@ cave_r = coast_radius(CAVE_TH)
 CAVE_OUT = (cos(CAVE_TH * pi / 180), sin(CAVE_TH * pi / 180))
 CAVE_AT = (CENTER[0] + CAVE_OUT[0] * cave_r, CENTER[1] + CAVE_OUT[1] * cave_r)
 CAVE_ALONG = (-CAVE_OUT[1], CAVE_OUT[0])
+POOL_CENTER, POOL_RADIUS, THROAT = 18., 12.5, 3.15
+# Original surface exclusion footprint keeps the trees and cliff scenery in place.
 CAVE_HALF, CAVE_DEEP, CAVE_ROOF = 3.4, 9.0, 4.6
 
 
@@ -588,7 +590,14 @@ def terrain():
                 nx_, ny_, nz_ = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
                 ln = sqrt(nx_ * nx_ + ny_ * ny_ + nz_ * nz_) or 1
                 ny_ = abs(ny_ / ln)
-                m.polygon(list(tri), ground_color(cx, cz, cy, ny_), (0, 1, 0), .035)
+                u,v = cave_local(cx,cz)
+                color = ground_color(cx, cz, cy, ny_)
+                # Cut back the cliff behind the collar, including triangles
+                # straddling the opening. Preserve the island generation seed.
+                if abs(u)<4.6 and -3.6<v<3.3 and min(ys)<8.8:
+                    rng.random()
+                    continue
+                m.polygon(list(tri), color, (0, 1, 0), .035)
 
 
 # ---------------------------------------------------------------- plants and rocks
@@ -1784,73 +1793,119 @@ def cliffs():
 
 
 def sea_cave():
-    """A sea cave cut into the north cliff: rock walls and a ceiling, a little shingle beach at the back with an old
-    lantern and a washed-up crate, and darkness deepening inward."""
-    floor = -2.5
-    n = 9
-    for side in (-1, 1):
-        for k in range(n):
-            v0, v1 = lerp(-2.6, CAVE_DEEP, k / n), lerp(-2.6, CAVE_DEEP, (k + 1) / n)
-            u0 = side * (CAVE_HALF - .35 * (k / n) + rng.uniform(-.2, .2))
-            u1 = side * (CAVE_HALF - .35 * ((k + 1) / n) + rng.uniform(-.2, .2))
-            dark = 1 - .55 * (k / n)
-            for j in range(4):
-                y0, y1 = lerp(floor, CAVE_ROOF, j / 4), lerp(floor, CAVE_ROOF, (j + 1) / 4)
-                bulge0, bulge1 = .25 * sin(j * 1.7 + k), .25 * sin((j + 1) * 1.7 + k)
-                a = cave_world(u0 + side * bulge0, v0)
-                b = cave_world(u1 + side * bulge0, v1)
-                c = cave_world(u1 + side * bulge1, v1)
-                d = cave_world(u0 + side * bulge1, v0)
-                out = (-CAVE_ALONG[0] * side, 0, -CAVE_ALONG[1] * side)
-                m.polygon([(a[0], y0, a[1]), (b[0], y0, b[1]), (c[0], y1, c[1]), (d[0], y1, d[1])], tint(rng.choice(['8a8276', '7d766b', '948b7e']), dark), out, .04)
-    # The ceiling: a low arch of rock, darker inside.
-    for k in range(n):
-        v0, v1 = lerp(-1.6, CAVE_DEEP, k / n), lerp(-1.6, CAVE_DEEP, (k + 1) / n)
-        dark = .8 - .5 * (k / n)
-        for j in range(6):
-            t0, t1 = j / 6, (j + 1) / 6
-            u0, u1 = lerp(-CAVE_HALF, CAVE_HALF, t0), lerp(-CAVE_HALF, CAVE_HALF, t1)
-            y0 = CAVE_ROOF + .9 * sin(pi * t0) - .5 * (k / n)
-            y1 = CAVE_ROOF + .9 * sin(pi * t1) - .5 * (k / n)
-            a, b, c, d = cave_world(u0, v0), cave_world(u1, v0), cave_world(u1, v1), cave_world(u0, v1)
-            m.polygon([(a[0], y0, a[1]), (b[0], y1, b[1]), (c[0], y1, c[1]), (d[0], y0, d[1])], tint(rng.choice(['7d766b', '857d71']), dark), (0, -1, 0), .04)
-    # The back wall, nearly black, and a shingle beach before it.
-    a, b = cave_world(-CAVE_HALF, CAVE_DEEP), cave_world(CAVE_HALF, CAVE_DEEP)
-    m.polygon([(a[0], floor, a[1]), (b[0], floor, b[1]), (b[0], CAVE_ROOF + 1, b[1]), (a[0], CAVE_ROOF + 1, a[1])], '2e2b27', (CAVE_OUT[0], 0, CAVE_OUT[1]), .02)
-    for k in range(4):
-        v = CAVE_DEEP - .3 - k * .7
-        h = .35 - k * .25
-        a, b = cave_world(-CAVE_HALF + .3, v), cave_world(CAVE_HALF - .3, v)
-        c, d = cave_world(CAVE_HALF - .3, v - .7), cave_world(-CAVE_HALF + .3, v - .7)
-        m.polygon([(a[0], h, a[1]), (b[0], h, b[1]), (c[0], h - .25, c[1]), (d[0], h - .25, d[1])], tint('8f877a', .55 + .1 * k), (0, 1, 0), .04)
-    for k in range(25):
-        u, v = rng.uniform(-2.6, 2.6), rng.uniform(CAVE_DEEP - 2.6, CAVE_DEEP - .3)
-        p = cave_world(u, v)
-        m.egg((p[0], .3 - (CAVE_DEEP - v) * .25, p[1]), (.12, .06, .1), tint(rng.choice(['9f9287', 'b5a99a', '8f857b']), .6), 5)
-    lp = cave_world(-1.4, CAVE_DEEP - .9)
-    m.stack(lp[0], .3, lp[1], [(0, .1, .1), (.25, .12, .12), (.3, .05, .05)], ['2f3a3c', 'c9a24f'], 6)
-    cp = cave_world(1.2, CAVE_DEEP - 1.1)
-    box((cp[0], .45, cp[1]), (.6, .5, .5), '6b5440')
-    spots['cave_mouth'] = [round(CAVE_AT[0] - CAVE_OUT[0] * -2, 3), 0, round(CAVE_AT[1] - CAVE_OUT[1] * -2, 3)]
-    spots['cave_light'] = [round(lp[0], 3), .7, round(lp[1], 3)]
-    # The lintel: rock over the mouth, from the arch up to the cliff top, broken into blocks.
-    for j in range(9):
-        t0, t1 = j / 9, (j + 1) / 9
-        u0, u1 = lerp(-CAVE_HALF - .8, CAVE_HALF + .8, t0), lerp(-CAVE_HALF - .8, CAVE_HALF + .8, t1)
-        def arch(u):
-            t = max(0, min(1, (u + CAVE_HALF) / (2 * CAVE_HALF)))
-            return CAVE_ROOF + .9 * sin(pi * t) if abs(u) < CAVE_HALF else -2.0
-        for row in range(3):
-            a, b = cave_world(u0, -1.45 - .04 * row), cave_world(u1, -1.45 - .04 * row)
-            top0 = max(H(*cave_world(u0, 2.5)), H(*cave_world(u0, -1.6))) + .1
-            top1 = max(H(*cave_world(u1, 2.5)), H(*cave_world(u1, -1.6))) + .1
-            y0a, y1a = lerp(arch(u0), top0, row / 3), lerp(arch(u1), top1, row / 3)
-            y0b, y1b = lerp(arch(u0), top0, (row + 1) / 3), lerp(arch(u1), top1, (row + 1) / 3)
-            m.polygon([(a[0], y0a - .1, a[1]), (b[0], y1a - .1, b[1]), (b[0], y1b, b[1]), (a[0], y0b, a[1])], tint(rng.choice(CLIFF), rng.uniform(.9, 1.05)), (CAVE_OUT[0], 0, CAVE_OUT[1]), .03)
-    for side in (-1, 1):
-        for k in range(3):
-            p = cave_world(side * (CAVE_HALF + .8 + k * .6), -1.7 - k * .4)
-            crag(p[0], p[1], rng.uniform(.8, 1.3), rng.uniform(.8, 1.2), rng.uniform(2, 5 - k), -2.0)
+    """Shared arch sections form a narrow passage opening into a domed pool."""
+    center, radius, half = POOL_CENTER, POOL_RADIUS, THROAT
+    join = center - sqrt(radius**2-half**2)
+    dice = random.Random(429)
+    rock = Model()
+    # Isolate the cave from the seeded shoreline. Resume the island RNG at
+    # the same position as the original cave build (32-bit words).
+    for _ in range(5699): rng.getrandbits(32)
+    old_rng = model_bay.rng
+    model_bay.rng = dice
+
+    def point(u, y, v):
+        x,z = cave_world(u,v)
+        return x,y,z
+
+    def face(points, pigment, toward):
+        mid = [sum(p[i] for p in points)/len(points) for i in range(3)]
+        rock.polygon(points, pigment, tuple(a-b for a,b in zip(toward,mid)), .055)
+
+    def stitch(a,b,palette,toward):
+        for j in range(len(a)-1):
+            face([a[j],a[j+1],b[j+1],b[j]],dice.choice(palette),toward)
+
+    # Width follows the circle right up to its chord at the throat.
+    slices = [-3.6,-2.4,-1.,.5,2.,3.7,join]
+    start = atan2(half,center-join)
+    slices += [center-radius*cos(lerp(start,pi-.04,i/32)) for i in range(1,33)]
+    def width(v):
+        return half if v<=join else sqrt(max(0,radius**2-(v-center)**2))
+
+    def roof(u,v):
+        dome = max(0.,1.-((v-center)**2+u*u)/radius**2)
+        arch = max(0.,1.-(u/width(v))**2)
+        return 4.3+1.35*arch+4.05*dome
+
+    walls = ['39425a','434761','354558','414f61','36485b']
+    stone = ['515770','49576c','455064','4b5166']
+    vault = ['293448','2c394f','333c55','344359']
+    sections=[]
+    for k,v in enumerate(slices):
+        w=width(v)
+        def side(s):
+            return [point(s*(w+d),y,v) for d,y in
+                    [(.16,-4.),(dice.uniform(-.1,.26),.3),(.12,1.5+sin(k)*.36),
+                     (dice.uniform(-.16,.16),3.+.28*cos(k)),(0.,4.3)]]
+        ring=side(-1)
+        for j in range(1,16):
+            u=w*(j/8-1)
+            ring.append(point(u,roof(u,v)+dice.uniform(-.14,.14),v))
+        ring.extend(reversed(side(1)))
+        if sections:
+            prev=sections[-1]
+            eye=point(0,1.2,min(center,v))
+            for j in range(len(ring)-1):
+                band=min(j,len(ring)-2-j)
+                colors=CLIFF if v<-.8 else vault if band>=4 else stone if band==2 else walls
+                face([prev[j],prev[j+1],ring[j+1],ring[j]],dice.choice(colors),eye)
+        sections.append(ring)
+    for a,b in zip(sections[-1],sections[-1][1:]):
+        face([a,b,point(0,-4.,slices[-1])],dice.choice(walls),point(0,2,center))
+
+    # Continuous outer collar returns into solid ground on all three sides.
+    edge=sections[0]
+    for span,top,depth in [(4.1,6.8,-3.85),(5.55,8.05,-3.05),(7.2,9.06,-1.7),(8.4,9.18,3.9)]:
+        left=[point(-span,y,depth) for y in [-4.,.25,2.,4.,top-.95]]
+        right=[point(span,y,depth) for y in [-4.,.25,2.,4.,top-.95]]
+        outer=left+[point(span*(j/8-1),top-.95*(j/8-1)**2+dice.uniform(-.09,.09),depth) for j in range(1,16)]+right[::-1]
+        stitch(edge,outer,CLIFF,point(0,5,-12))
+        edge=outer
+    for s in (-1,1):
+        for k in range(5):
+            p=point(s*(4.5+k*.83),-.85,-3.6+.34*k)
+            rock.stack(p[0],p[1],p[2],[(0,1.1,1.05),(2,1,.9),(3.5+k%3,.69,.75),(4.2+k%3,.42,.43)],CLIFF,7,.08,k)
+
+    # Root each dripstone inside the ceiling, with a clear route for tall masts.
+    for i in range(68):
+        v=dice.uniform(8.,28.4)
+        u=dice.uniform(-.84,.84)*width(v)
+        for j in range(dice.randint(1,3)):
+            x=u+dice.uniform(-.38,.38)
+            z=v+dice.uniform(-.32,.32)
+            y=roof(x,z)
+            length=min(y-4.5,dice.uniform(.85,3.5) if j==0 else dice.uniform(.45,1.45))
+            if length<.38: continue
+            r=.14+length*.115
+            p=point(x,y-length,z)
+            rock.stack(p[0],p[1],p[2],[(0,.025,.025),(length*.64,r*.54,r*.48),(length,r,r*.92),(length+.85,r*1.38,r*1.44)],
+                       ['81999d','647888','475267','344055'],6,.08,i)
+
+    # Basalt shelves, tide pools and clusters of luminous sea glass.
+    for i in range(36):
+        a=lerp(.39,2*pi-.39,i/35)
+        u,v=sin(a),-cos(a)
+        x,y,z=point(u*12.14,-1.,center+v*12.14)
+        h=dice.uniform(1.3,2.5)
+        rock.stack(x,y,z,[(0,1.35,1.35),(h*.77,1.23,1.12),(h,.88,.78)],
+                   ['334257','4d6471','61747b'],7,.1,a)
+        if i%3==1:
+            for j in range(6):
+                length=dice.uniform(.25,1.32)
+                r=length*.2
+                rock.stack(x+dice.uniform(-.5,.5),y+h-.12,z+dice.uniform(-.4,.4),
+                           [(0,r,r),(length*.74,r,r),(length,.01,.01)],
+                           ['388893','5fd4cc','c5f4d3'] if i%2 else ['966b54','ffb361','ffe7a1'],5,.07,j)
+        for j in range(4):
+            p=point(u*12.06,dice.uniform(2.1,4.2),center+v*12.06)
+            rock.egg((p[0]+dice.uniform(-.27,.27),p[1],p[2]),(.05,.056,.05),'85dcd1',5)
+    lp=point(-1.4,.84,center+radius-1.35)
+    spots['cave_mouth']=list(point(0,0,-3.6))
+    spots['cave_light']=list(lp)
+    spots['cave_pool']=list(point(0,0,center))
+    rock.save('tide_cavern')
+    model_bay.rng = old_rng
 
 
 def rocky_point():
@@ -1952,7 +2007,7 @@ def export_map():
         'creek': [list(p) for p in CREEK],
         'pond': [POND[0], POND[1], POND[2], round(POND_LEVEL, 3)],
         'bridges': BRIDGE_DECKS,
-        'cave': {'at': [round(CAVE_AT[0], 3), round(CAVE_AT[1], 3)], 'out': [round(CAVE_OUT[0], 4), round(CAVE_OUT[1], 4)], 'half': CAVE_HALF, 'deep': CAVE_DEEP},
+        'cave': {'at': [round(CAVE_AT[0], 3), round(CAVE_AT[1], 3)], 'out': [round(CAVE_OUT[0], 4), round(CAVE_OUT[1], 4)], 'half': THROAT, 'center': POOL_CENTER, 'radius': POOL_RADIUS, 'entry': -3.6},
         'doors': {k: [round(v, 3) for v in p] for k, p in doors.items()},
         'spots': spots,
         'lamps': lamps,
@@ -1965,12 +2020,6 @@ def export_map():
 
 
 if __name__ == '__main__':
-    # The water inside the sea cave: the walking grid there reads as sea, so a boat can nose in.
-    for j in range(NZ):
-        for i in range(NX):
-            x, z = X0 + i * CELL, Z0 + j * CELL
-            if in_cave(x, z, -.2) and cave_local(x, z)[1] > -1.0:
-                pass
     terrain()
     wharf()
     shack()

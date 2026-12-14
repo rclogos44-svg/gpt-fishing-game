@@ -68,7 +68,7 @@ def rod(name='rod', blank=(105,67,44), grip=(203,160,107), shine=(222,184,131), 
 import sys
 # Name the pictures to make, or none for every fish and the rod.
 names=sys.argv[1:] or ['sprat','wrasse','bass','mackerel','bream','grouper','moonfin','sunscale','ray','conger','catshark','gurnard','dory','cod','monkfish','sea_snake','octopus','blue_shark','hammerhead','sunfish','tuna','giant_squid',
-    'minnow','perch','brown_trout','rainbow_trout','carp','golden_orfe','pike','rod']
+    'minnow','perch','brown_trout','rainbow_trout','carp','golden_orfe','pike','opal_goby','glow_hatchet','ember_moray','crown_bass','rod']
 for name in names:
     if name=='rod': rod()
     else: portrait(name,[(name,(0,0,0))])

@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled;
 uniform sampler2D scene : hint_screen_texture, repeat_disable, filter_linear;
 uniform vec2 boat_xz;
+uniform vec3 cave_pool;
 uniform vec2 heading;
 uniform float speed;
 uniform vec2 float_xz;
@@ -81,6 +82,8 @@ void fragment(){
 	vec3 open_sea=mix(vec3(.002,.177,.212),mix(vec3(.1175,.564,.615),vec3(.54,.73,.74),sky*.67),.7975);
 	sea=mix(sea,open_sea,settle);
 	vec3 near_water=sea*mix(vec3(.25,.38,.57),vec3(1.),daylight)+vec3(.12,.05,.02)*dusk;
+	float grotto=1.-smoothstep(cave_pool.z-1.,cave_pool.z+6.,distance(p,cave_pool.xy));
+	near_water=mix(near_water,near_water*vec3(.32,.68,.89)+vec3(.02,.04,.11),grotto);
 	// Seen at a low angle, water mirrors more of the sky, so the calm far sea brightens toward the horizon where its glints are gone.
 	near_water=mix(near_water,horizon_color(),.38*smoothstep(30.,220.,far_view));
 	ALBEDO=mix(near_water,horizon_color(),air(far_view));

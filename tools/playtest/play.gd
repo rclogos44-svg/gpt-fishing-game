@@ -90,7 +90,7 @@ func run() -> void:
 	await key(KEY_ENTER)
 	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
-	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse", "coolers"]:
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse", "coolers", "cavern"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
 	# Let the mixer release active streams before shutting the test tree down.
@@ -979,7 +979,7 @@ func coolers() -> void:
 	check(not game.hud.card_button2.has_area(), "no more upgrades at maximum capacity")
 	await key(KEY_E)
 	game.hold.fill(1)
-	game.hold[0] += 33
+	game.hold[0] += game.cooler_capacity() - game.cooler_load()
 	game.dishes = [0,1,2,3,4,5,6,7]
 	check(game.cooler_full() and game.cooler_load() == 64, "ice chest fills at 64")
 	game.hud.cooler_page = 0
@@ -990,3 +990,88 @@ func coolers() -> void:
 	await shot("cooler_last_page")
 	await click(find_hit("more_fish").get_center())
 	check(game.hud.cooler_page == 0, "page control wraps to first page")
+
+func cavern() -> void:
+	game.hud.panel = ""
+	game.card_item = ""
+	game.hold.fill(0)
+	game.scaled.fill(0)
+	game.fillets.fill(0)
+	game.day_minutes = 630
+	game.toast_time = .01
+	game.active_slot = game.Slot.ROD
+	game.set_walking(false,game.walker.position)
+	var mouth: Vector3 = game.Map.spot("cave_mouth")
+	var pool: Vector3 = game.Map.spot("cave_pool")
+	var inward := (pool-mouth).normalized()
+	var across := inward.cross(Vector3.UP)
+	var yaw := atan2(-inward.x,-inward.z)
+	game.camera_distance = 1.
+	game.view_pitch = -.05
+	for boat_id in [1,2,0]:
+		game.set_boat(boat_id)
+		game.boat.position = mouth-inward*9.
+		game.boat.rotation.y = yaw+PI*.5
+		game.view_yaw = yaw
+		game.frame = game.boat.position
+		game.speed = 0
+		await wait(.4)
+		if boat_id == 1: await shot("cave_approach")
+		Input.action_press("ui_up")
+		var clear := true
+		var limit := 290
+		while (pool-game.boat.position).dot(inward) > 1.8 and limit > 0:
+			await frames(1)
+			if game.camera.position.y > 6.0: clear = false
+			limit -= 1
+		Input.action_release("ui_up")
+		await wait(1.)
+		check(game.boat.position.distance_to(pool)<3. and clear,"sail boat %d through the mouth with camera below the roof" % boat_id)
+		if boat_id == 1: await shot("cave_pool")
+	for s in [-1,1]:
+		var p: Vector3 = pool + across*8.*s
+		check(game.Map.water(p.x,p.z,1.15) and game.Map.castable(p.x,p.z),"both sides of the pool are open")
+		p = pool + across*13.*s
+		check(not game.Map.water(p.x,p.z,1.15),"boat stays inside cavern walls")
+	game.view_pitch = .19
+	game.view_yaw += PI*.5
+	await wait(.65)
+	await shot("cave_turn")
+	game.view_yaw += PI*.5
+	await wait(.65)
+	await shot("cave_exit")
+	var aim := pool + across*5.
+	check(game.Map.waters(aim) == "cave" and game.Map.surface(aim.x,aim.z) == 0,"cast at sea level below the hill")
+	await click(screen(aim))
+	check(game.phase == game.Phase.CAST and game.Map.waters(game.cast_at)=="cave","click to cast in the chamber")
+	game.finish("")
+	var found := {}
+	var leaked := false
+	for i in 1200:
+		found[game.Catalog.roll("cave",false,i%8,3)] = true
+		for zone in ["deep","pond","creek","rocks","cliffs","harbour","beach"]:
+			if game.Catalog.roll(zone,false,i%8,3) in game.Catalog.CAVE_FISH: leaked = true
+	check(not leaked,"cave species stay in cave water")
+	for k in game.Catalog.CAVE_FISH:
+		check(found.has(k) and game.cleaning.board_mesh(k)!=null and game.hud.portraits[k]!=null,"cave fish %d has a bite, mesh and portrait" % k)
+		game.target = k
+		game.target_size = 1.
+		game.cast_at = aim
+		game.prize = game.world.painted(game.Catalog.MODELS[k],true)
+		game.add_child(game.prize)
+		game.prize.position = aim
+		game.land_catch()
+		await wait(2.)
+		check(game.hold[k]==1,"land new fish %d"%k)
+	game.hud.panel="journal"
+	game.hud.selected=32
+	await wait(.35)
+	await shot("cave_journal")
+	game.hud.panel=""
+	game.save_game()
+	game.load_game()
+	check(game.boat.position.distance_to(pool)<3. and game.hold[32]==1,"restore cave location and new catches")
+	game.boat.rotation.y = yaw-PI*.5
+	game.view_yaw = yaw+PI
+	await hold_key("ui_up",7.6)
+	check((game.boat.position-mouth).dot(inward)<-4., "sail back out to sea")

@@ -108,7 +108,7 @@ static func deck_at(x: float, z: float) -> float:
 			best = maxf(best, lerpf(r[4], r[5], (z - r[1]) / (r[3] - r[1])))
 	return best
 
-static func in_cave(x: float, z: float, grow := 0.0) -> bool:
+static func in_cave(x: float, z: float, grow := 0.0, ledge := 0.0) -> bool:
 	if cave.is_empty(): return false
 	var at := Vector2(cave.at[0], cave.at[1])
 	var out := Vector2(cave.out[0], cave.out[1])
@@ -116,7 +116,9 @@ static func in_cave(x: float, z: float, grow := 0.0) -> bool:
 	var rel := Vector2(x, z) - at
 	var u := rel.dot(along)
 	var v := -rel.dot(out)
-	return absf(u) < float(cave.half) + grow and v > -2.5 and v < float(cave.deep) + grow
+	# Overlap the throat and the lagoon so a hull can clear the bend.
+	var passage := absf(u) < float(cave.half) + grow and v > float(cave.entry)-.8 and v < float(cave.center)
+	return passage or Vector2(u, v-float(cave.center)).length() < float(cave.radius)+grow-ledge
 
 # How far a point is from the creek's middle line.
 static func creek_distance(x: float, z: float) -> float:
@@ -165,7 +167,7 @@ static func ground(x: float, z: float) -> float:
 		if blocked(x, z, deck): return -1
 		return deck if deck > .05 else -1.0
 	if h < .06: return -1
-	if in_cave(x, z, 1.0): return -1
+	if h < 8.8 and in_cave(x, z, 1.0): return -1
 	if creek_distance(x, z) < 1.75 and not on_bridge(x, z): return -1
 	if in_pond(x, z, .9): return -1
 	# Too steep to stand on.
@@ -204,7 +206,10 @@ static func water(x: float, z: float, clearance := 0.0) -> bool:
 		return false
 	for d in decks:
 		if x > d[0] - clearance and x < d[2] + clearance and z > d[1] - clearance and z < d[3] + clearance: return false
-	if in_cave(x, z, -.4): return true
+	# Allow a boat-width of steering room in the arch. The stone shelves
+	# extend farther into the pool than the straight sides of the passage.
+	if in_cave(x, z, -maxf(1.2,clearance+.15), 1.65): return true
+	if in_cave(x, z, 1.): return false
 	if terrain(x, z) > -.45: return false
 	if clearance > 0:
 		for k in 8:
@@ -215,7 +220,7 @@ static func water(x: float, z: float, clearance := 0.0) -> bool:
 # Water a float can land in: the sea, the creek or the pond.
 static func castable(x: float, z: float) -> bool:
 	if deck_at(x, z) > -50: return false
-	if in_cave(x, z, -.4): return true
+	if in_cave(x, z, -.4, 1.2): return true
 	if terrain(x, z) < -.1: return true
 	if in_pond(x, z, .3): return true
 	return creek_distance(x, z) < 1.3

@@ -106,6 +106,12 @@ func _ready() -> void:
 	for part in island.find_children("*", "MeshInstance3D", true, false): part.material_override = island_paint
 	add_child(island)
 	camera_solid(island)
+	var cave := painted(preload("res://assets/tide_cavern.glb"))
+	add_child(cave)
+	camera_solid(cave)
+	var cavern_paint: ShaderMaterial = mat_cache["boat_paint"].duplicate()
+	cavern_paint.set_shader_parameter("cavern",true)
+	for part in cave.find_children("*","MeshInstance3D",true,false): part.material_override = cavern_paint
 	var isle := painted(preload("res://assets/lantern_isle.glb"))
 	add_child(isle)
 	isle.position = Map.LIGHT
@@ -125,6 +131,7 @@ func _ready() -> void:
 	ocean.subdivide_depth = 120
 	tide.shader = preload("res://assets/sea.gdshader")
 	tide.set_shader_parameter("depth_map", depth_texture())
+	tide.set_shader_parameter("cave_pool",Vector3(Map.spot("cave_pool").x,Map.spot("cave_pool").z,Map.cave.radius))
 	tide.set_shader_parameter("depth_rect", Vector4(Map.x0, Map.z0, (Map.nx - 1) * Map.cell, (Map.nz - 1) * Map.cell))
 	var inland := preload("res://assets/inland_water.glb").instantiate()
 	add_child(inland)
@@ -263,6 +270,15 @@ func add_swimmers() -> void:
 		swimmers.append(fish)
 		swim_homes.append(p)
 		placed += 1
+
+	# The same models swim below the cave pool and appear on the line.
+	for i in 8:
+		var kind: int = Catalog.CAVE_FISH[i%4]
+		var fish := painted(Catalog.MODELS[kind],true)
+		add_child(fish)
+		fish.scale = Vector3.ONE * Catalog.SIZE[kind]
+		swimmers.append(fish)
+		swim_homes.append(Map.spot("cave_pool")+Vector3(5.6,0,0).rotated(Vector3.UP,TAU*i/8))
 
 func add_folk() -> void:
 	folk_paint = mat_cache["boat_paint"].duplicate()

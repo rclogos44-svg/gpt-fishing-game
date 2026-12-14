@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,unshaded;
+uniform bool cavern=false;
 uniform bool swimming = false;
 uniform bool walking = false;
 uniform float meal_lift=0.;
@@ -168,6 +169,12 @@ void fragment(){
 		vec3 cell=floor(world_pos*vec3(.7,.45,.7));
 		float pick=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
 		lit=mix(lit,vec3(1.,.78,.42),step(.48,pick)*smoothstep(.6,.15,daylight)*.92);
+	}
+	if(cavern){
+		float glow=smoothstep(.64,.87,max(pigment.g,pigment.r));
+		float wash=.5+.5*sin(world_pos.x*2.+world_pos.z+sin(world_pos.z*3.+TIME)+TIME);
+		lit+=vec3(.02,.14,.15)*(.46+.54*wash)*(1.-smoothstep(.4,4.,world_pos.y));
+		lit=mix(lit,pigment*1.22,glow);
 	}
 	ALBEDO=mix(lit,horizon_color(),air(distance(world_pos.xz,CAMERA_POSITION_WORLD.xz)));
 }
