@@ -58,7 +58,7 @@ const WATERS = [
 	{"creek":1.5,"pond":.6},
 	{"creek":1.0,"pond":.8},
 	{"pond":1.5},
-	{"pond":1.0},
+	{"pond":1.2}, # Golden orfe
 	{"pond":1.0},
 	{"cave":1.35},{"cave":1.2},{"cave":1.1},{"cave":1.0},
 ]
