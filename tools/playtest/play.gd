@@ -535,8 +535,33 @@ func build_shack() -> void:
 	act = game.e_action()
 	check(not act.is_empty() and act[1] == "down", "E on the hatch should go down (got %s)" % [act])
 	await key(KEY_E)
-	await wait(1.4)
+	await wait(.33)
+	await shot("hatch_open")
+	await wait(.51)
+	await shot("ladder_climb")
+	await wait(1.23)
 	check(game.downstairs and not game.through_door, "you should be in the basement")
+	var landed: Vector3 = game.walker.position
+	check(game.Cabin.cellar_walkable(landed - game.Cabin.ORIGIN - game.Cabin.CELLAR, 1), "the ladder must lead to clear floor")
+	check(game.Cabin.cellar_walkable(Vector3(2.2, 0, -2), 1), "you can walk alongside the starter tank")
+	await shot("aquarium_landing")
+	await hold_key("ui_right", .4)
+	check(game.walker.position.x > landed.x + .6, "keyboard movement should work from the landing")
+	var start_z: float = game.walker.position.z
+	var tap := InputEventScreenTouch.new()
+	tap.position = game.touch.stick_zone().get_center()
+	tap.pressed = true
+	await send(tap)
+	var drag := InputEventScreenDrag.new()
+	drag.relative = Vector2(0, -75)
+	drag.position = tap.position + drag.relative
+	await send(drag)
+	await wait(.24)
+	tap.pressed = false
+	await send(tap)
+	check(game.walker.position.z < start_z - .5, "the touch stick should move toward the aquarium")
+	game.touch.shown = false
+	game.hud.touch_mode = false
 	for k in [0, 1, 2, 3, 6, 18]: game.hold[k] += 1
 	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + Vector3(.3, .04, -1.0)
 	await frames(3)
@@ -561,8 +586,9 @@ func build_shack() -> void:
 	act = game.e_action()
 	check(not act.is_empty() and act[1] == "up", "E by the ladder should climb up (got %s)" % [act])
 	await key(KEY_E)
-	await wait(1.4)
+	await wait(2.1)
 	check(not game.downstairs and game.inside == "shack", "you should be back up in the shack")
+	check(game.Cabin.walkable(game.walker.position - game.Cabin.ORIGIN) and not game.through_door, "return to clear floor upstairs with controls unlocked")
 	game.xp = game.LEVEL_XP[4]
 	game.walker.position = game.Cabin.ORIGIN + Vector3(-.2, .04, -.95)
 	await frames(3)
@@ -583,7 +609,7 @@ func build_shack() -> void:
 	game.walker.position = game.Cabin.ORIGIN + Vector3(game.Cabin.TRAPDOOR.get_center().x, .04, game.Cabin.TRAPDOOR.get_center().y)
 	await frames(2)
 	await key(KEY_E)
-	await wait(1.4)
+	await wait(2.1)
 	for k in [17, 20, 8, 16, 5, 14, 10]: game.hold[k] += 1
 	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + Vector3(-1.0, .04, -.3)
 	await frames(3)
@@ -601,7 +627,7 @@ func build_shack() -> void:
 	game.walker.position = game.Cabin.ORIGIN + game.Cabin.CELLAR + game.Cabin.LADDER
 	await frames(2)
 	await key(KEY_E)
-	await wait(1.4)
+	await wait(2.1)
 	game.xp = xp_was
 
 # ---------------------------------------------------------------- the fish house

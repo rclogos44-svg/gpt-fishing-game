@@ -714,44 +714,54 @@ func put_in_tank(fish: int) -> void:
 	if new_kind: gain_xp(XP_TANK, "The %s swims off into the tank" % Catalog.NAMES[fish].to_lower())
 	else: toast("The %s swims off into the tank" % Catalog.NAMES[fish].to_lower())
 
+const HATCH_STEP := Vector3(-.72, .04, 1.18)
+const CLIMB_HEIGHT := 1.36
+
+func switch_floor(below: bool) -> void:
+	downstairs = below
+	card_item = ""
+	cabin.downstairs(below)
+	camera.environment = cabin.cellar_air if below else cabin.ambience
+	camera.size = 8.4 if below else 5.45
+	var base := Cabin.ORIGIN + Cabin.CELLAR if below else Cabin.ORIGIN
+	camera.position = base + (Vector3(2.6, 5.8, 8.8) if below else Vector3(2.1, 4.55, 6.60))
+	camera.look_at(base + (Vector3(0, .9, -.5) if below else Vector3(0, .74, 0)))
+	walker.rotation.y = -PI * .5
+	if below: climb(CLIMB_HEIGHT)
+	else: walker.position = base + HATCH_STEP
+
+func climb(height: float) -> void:
+	# Follow the lean of the ladder. Each .34 m of travel changes the leading hand.
+	walker.position = Cabin.ORIGIN + Cabin.CELLAR + Cabin.RUNG_FOOT + Vector3(-.098, 1, 0) * height
+	gait.set_shader_parameter("climbing", smoothstep(0., .24, height))
+	gait.set_shader_parameter("rung", sin(PI * height / .34))
+
 func go_down() -> void:
 	through_door = true
-	var go := create_tween()
-	var hatch := Cabin.ORIGIN + Vector3(Cabin.TRAPDOOR.get_center().x, .04, Cabin.TRAPDOOR.get_center().y)
-	go.tween_property(walker, "position", hatch, .25)
-	go.tween_property(walker, "position", hatch + Vector3(0, -1.4, 0), .35)
-	go.tween_callback(func():
-		downstairs = true
-		card_item = ""
-		cabin.downstairs(true)
-		camera.environment = cabin.cellar_air
-		camera.size = 8.4
-		var base := Cabin.ORIGIN + Cabin.CELLAR
-		camera.position = base + Vector3(2.6, 5.8, 8.8)
-		camera.look_at(base + Vector3(0, .9, -.5))
-		walker.position = base + Cabin.LADDER + Vector3(0, 1.2, 0)
-		walker.rotation.y = PI * .5)
-	go.tween_property(walker, "position", Cabin.ORIGIN + Cabin.CELLAR + Cabin.LADDER, .35)
+	var go := create_tween().set_trans(Tween.TRANS_SINE)
+	go.tween_property(walker, "position", Cabin.ORIGIN + HATCH_STEP, .29)
+	go.parallel().tween_property(walker, "rotation:y", lerp_angle(walker.rotation.y, -PI*.5, 1.), .29)
+	go.tween_method(cabin.hatch_angle, 0., 1.38, .33)
+	go.parallel().tween_property(doorway_fade, "modulate:a", 1., .21).set_delay(.18)
+	go.tween_callback(switch_floor.bind(true))
+	go.tween_method(climb, CLIMB_HEIGHT, 0., .82)
+	go.parallel().tween_property(doorway_fade, "modulate:a", 0., .21)
+	go.tween_property(walker, "rotation:y", PI*.5, .24)
+	go.parallel().tween_property(walker, "position", Cabin.ORIGIN + Cabin.CELLAR + Cabin.LADDER, .28).set_delay(.13)
 	go.tween_callback(func(): through_door = false)
 
 func go_up() -> void:
 	through_door = true
-	var go := create_tween()
-	var foot := Cabin.ORIGIN + Cabin.CELLAR + Cabin.LADDER
-	go.tween_property(walker, "position", foot, .2)
-	go.tween_property(walker, "position", foot + Vector3(0, 1.4, 0), .35)
-	go.tween_callback(func():
-		downstairs = false
-		card_item = ""
-		cabin.downstairs(false)
-		camera.environment = cabin.ambience
-		camera.size = 5.45
-		camera.position = Cabin.ORIGIN + Vector3(2.1, 4.55, 6.60)
-		camera.look_at(Cabin.ORIGIN + Vector3(0, .74, 0))
-		var hatch := Cabin.ORIGIN + Vector3(Cabin.TRAPDOOR.get_center().x, .04, Cabin.TRAPDOOR.get_center().y)
-		walker.position = hatch + Vector3(0, -1.2, 0)
-		walker.rotation.y = 0.0)
-	go.tween_property(walker, "position", Cabin.ORIGIN + Vector3(Cabin.TRAPDOOR.get_center().x, .04, Cabin.TRAPDOOR.end.y + .25), .35)
+	var go := create_tween().set_trans(Tween.TRANS_SINE)
+	go.tween_property(walker, "position", Cabin.ORIGIN + Cabin.CELLAR + Cabin.RUNG_FOOT, .36)
+	go.parallel().tween_property(walker, "rotation:y", lerp_angle(walker.rotation.y, -PI*.5, 1.), .24)
+	go.tween_method(climb, 0., CLIMB_HEIGHT, .82)
+	go.parallel().tween_property(doorway_fade, "modulate:a", 1., .21).set_delay(.61)
+	go.tween_callback(climb.bind(0.))
+	go.tween_callback(switch_floor.bind(false))
+	go.tween_property(doorway_fade, "modulate:a", 0., .21)
+	go.parallel().tween_method(cabin.hatch_angle, 1.38, 0., .35).set_delay(.1)
+	go.tween_property(walker, "rotation:y", 0., .22)
 	go.tween_callback(func(): through_door = false)
 
 func gift_name(gift: String) -> String:
@@ -1469,7 +1479,7 @@ func walk(dt: float) -> void:
 	var axis := movement()
 	if axis.length() < .05: return
 	strolling = true
-	if inside != "": axis = axis.rotated(-atan2(2.1, 6.60))
+	if inside != "": axis = axis.rotated(-atan2(2.6, 9.3) if downstairs else -atan2(2.1, 6.60))
 	running = sprint_on and inside == ""
 	var pace := lerpf(WALK_SPEED, RUN_SPEED, run_amount) if not airborne else (RUN_SPEED if running else WALK_SPEED)
 	var step := axis * dt * pace

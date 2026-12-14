@@ -19,6 +19,8 @@ uniform float run_amount=0.;
 uniform float arms_free=0.;
 uniform float jump_air=0.;
 uniform float crouch=0.;
+uniform float climbing=0.;
+uniform float rung=0.;
 // Hip swing and knee bend in radians at phase p of one leg's cycle (heel strike at 0).
 // Walk: the hip swings about 26 degrees each way, the knee bends a little as the foot takes the weight (about 15%)
 // and about 60 degrees in swing (about 72%); stance is about 60% of the cycle.
@@ -102,6 +104,8 @@ void vertex(){
 			swing=mix(swing,.35,crouch);
 			float bend=mix(.22+.25*max(swing,0.),1.45,run);
 			bend=mix(bend,.7,max(jump_air,crouch));
+			swing=mix(swing,1.36+side*rung*.36,climbing);
+			bend=mix(bend,1.16,climbing);
 			vec3 elbow2=shoulder+down_swung(side,.17,swing)*.277;
 			vec3 hand2=elbow2+down_swung(side,-.02,swing+bend)*.33;
 			vec3 moved;
@@ -111,7 +115,7 @@ void vertex(){
 		}
 	}
 	float pose=max(jump_air,crouch);
-	if(amount>.001 || pose>.001){
+	if(amount>.001 || pose>.001 || climbing>.001){
 		// The player's jacket hem (bright, just above the hips) stays with the body: swung with a thigh it showed
 		// as an orange patch on the back of the leg.
 		bool hem=!walking && VERTEX.y>.70 && COLOR.r>.4;
@@ -119,6 +123,8 @@ void vertex(){
 			bool lead=VERTEX.x>0.;
 			float p=fract(base_phase+(lead?0.:.5));
 			vec2 g=leg_pose(gait(p,run)*amount,lead);
+			float lift=lead?-rung:rung;
+			g=mix(g,vec2(.80,.92)+lift*vec2(.46,.52),climbing);
 			vec2 yz=VERTEX.yz;
 			vec2 knee=vec2(.39,.02);
 			float shin=1.-smoothstep(.355,.425,VERTEX.y);

@@ -20,7 +20,9 @@ const DECOR := {
 }
 # The basement: a stone room under the shack (drawn far off, like the shops), its ladder and its aquarium.
 const CELLAR := Vector3(0,0,40)
-const LADDER := Vector3(-3.55,.04,1.15)
+# Walkable landing, separate from the position used while gripping the rungs.
+const LADDER := Vector3(-3.0,.04,1.15)
+const RUNG_FOOT := Vector3(-3.50,.04,1.15)
 const CELLAR_BOUNDS := Rect2(-4.3,-2.6,8.6,4.35)
 const CELLAR_BLOCKS := [Rect2(-4.6,.75,.85,.8), Rect2(3.1,.45,1.4,1.7)]
 # Tank sizes: [model, x0, x1, base, top, z0, z1] (as tools/shack_things.py TANKS), fish room and the biggest fish (Catalog.SIZE) it takes.
@@ -39,6 +41,7 @@ var cellar_air := Environment.new()
 var room: Node3D
 var cellar := Node3D.new()
 var decor := {}
+var opening := MeshInstance3D.new()
 var tank_node: Node3D
 var water: MeshInstance3D
 var glass: MeshInstance3D
@@ -67,6 +70,18 @@ func _ready() -> void:
 	for part in room.find_children("*","MeshInstance3D",true,false):
 		part.material_override=wood
 		part.layers=2
+	# A shallow shadow under the hinged lid hides the continuous cabin floor.
+	var recess:=BoxMesh.new()
+	recess.size=Vector3(TRAPDOOR.size.x,.012,TRAPDOOR.size.y)
+	opening.mesh=recess
+	opening.position=DECOR["basement"][1]+Vector3.UP*.006
+	opening.layers=2
+	var dark:=StandardMaterial3D.new()
+	dark.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	dark.albedo_color=Color("#211e20")
+	opening.material_override=dark
+	opening.hide()
+	room.add_child(opening)
 	add_child(cellar)
 	cellar.position=CELLAR
 	cellar.hide()
@@ -161,6 +176,7 @@ func _process(dt: float) -> void:
 
 # Show what the plans have built: decorations upstairs, and the tank (0 none, 1 small, 2 big, 3 huge) with its fish.
 func show_builds(built: Dictionary) -> void:
+	opening.visible=built.has("basement")
 	for key in decor: decor[key].visible=built.has(key)
 
 func fill_tank(new_stage: int, kinds: Array, world: Node) -> void:
@@ -200,6 +216,11 @@ func fill_tank(new_stage: int, kinds: Array, world: Node) -> void:
 		fish.set_meta("wide",maxf(absf(box.position.z),absf(box.end.z))*scale+.03)
 		swimmers.append(fish)
 
+func hatch_angle(angle: float) -> void:
+	var lid: Node3D=decor["basement"]
+	lid.rotation.z=angle
+	lid.position=DECOR["basement"][1]+Vector3(cos(angle)-1,sin(angle),0)*TRAPDOOR.size.x*.5
+
 func downstairs(on: bool) -> void:
 	room.visible=not on
 	cellar.visible=on
@@ -225,7 +246,10 @@ static func cellar_walkable(p: Vector3, tank_stage: int) -> bool:
 	for rect:Rect2 in CELLAR_BLOCKS:
 		var nearest:=floor_point.clamp(rect.position,rect.end)
 		if nearest.distance_squared_to(floor_point)<.29*.29: return false
-	if tank_stage>0 and floor_point.y<TANKS[tank_stage][6]+.38: return false
+	if tank_stage>0:
+		var t: Array=TANKS[tank_stage]
+		var edge:=floor_point.clamp(Vector2(t[1],t[5]),Vector2(t[2],t[6]))
+		if floor_point.distance_squared_to(edge)<.38*.38: return false
 	return CELLAR_BOUNDS.has_point(floor_point)
 
 static func at_tank(p: Vector3, tank_stage: int) -> bool:
