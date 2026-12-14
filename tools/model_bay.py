@@ -568,17 +568,8 @@ def cabin_room():
         for i in range(3):
             floor_piece(-1.62+i*1.62,.014,z,1.61,.041,.239,timbers[(i*3+j)%5])
     plug.save('shack_floor_insert')
-    # Timber lining in deepening shade, with the upper rungs visible from above.
-    for k,color in enumerate(['493121','30221c','20191a','151416']):
-        y=-.11-.22*k
-        for side in (-1,1):
-            m.box((-1.45+.365*side,y,1.18),(.05,.22,.66),color)
-            m.box((-1.45,y,1.18+.31*side),(.68,.22,.04),color)
-    m.box((-1.45,-.89,1.18),(.78,.04,.66),'0e1116')
-    for side in (-1,1):
-        m.box((-1.71,-.43,1.18+.24*side),(.06,.85,.055),'855637')
-    for k in range(3):
-        m.box((-1.68,-.085-k*.34,1.18),(.065,.044,.48),['bf8952','7b5236','483323'][k])
+    # Leave the cutout open to the room background. The ladder belongs
+    # to the separate basement scene, out of sight below the cutaway.
     for j in range(12):
         y=.13+j*.21
         m.box((0,y,-1.96),(4.95,.201,.12),timbers[(j+2)%5])
