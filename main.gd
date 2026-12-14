@@ -66,6 +66,12 @@ var land_at := Vector3.ZERO
 var line_mesh: MeshInstance3D
 var float_body := Node3D.new()
 var carried_cooler: Node3D
+const COOLERS := [
+	{"title": "Starter cooler", "room": Catalog.COOLER_ROOM, "price": 0, "model": preload("res://assets/cooler.glb")},
+	{"title": "Tin cooler", "room": 32, "price": 150, "model": preload("res://assets/cooler_tin.glb")},
+	{"title": "Ice chest", "room": 64, "price": 400, "model": preload("res://assets/cooler_ice.glb")},
+]
+var cooler_tier := 0
 var boat_cooler: Node3D
 var prize: Node3D
 var mat_cache: Dictionary
@@ -307,9 +313,6 @@ func _ready() -> void:
 	angler.position.y = .19
 	seated_paint = mat_cache["boat_paint"].duplicate()
 	for part in angler.find_children("*", "MeshInstance3D", true, false): part.material_override = seated_paint
-	boat_cooler = world.painted(preload("res://assets/cooler.glb"))
-	boat.add_child(boat_cooler)
-	boat_cooler.position = Vector3(-.91, .225, -.42)
 	add_child(walker)
 	walker.add_child(world.painted(preload("res://assets/walker.glb")))
 	gait = mat_cache["boat_paint"].duplicate()
@@ -446,6 +449,7 @@ func load_game() -> void:
 		counts[i] = maxi(0, logbook.get_value("journal", key, 0))
 		biggest[i] = float(logbook.get_value("biggest", key, 0.0))
 		biggest_lure[i] = int(logbook.get_value("biggest_lure", key, -1))
+	set_cooler(clampi(logbook.get_value("island", "cooler_tier", 0), 0, COOLERS.size()-1))
 	money = logbook.get_value("island", "coins", 20)
 	music_on = logbook.get_value("island", "music", true)
 	day_minutes = logbook.get_value("island", "time", 540.0)
@@ -514,7 +518,7 @@ func save_game() -> void:
 		logbook.set_value("biggest_lure", key, biggest_lure[i])
 	var feet := walker.position
 	if inside != "": feet = Map.spot(inside + "_door")
-	var state := {"music": music_on, "coins": money, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
+	var state := {"music": music_on, "coins": money, "cooler_tier": cooler_tier, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
 		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
 		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD,
 		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm,
@@ -523,13 +527,27 @@ func save_game() -> void:
 	logbook.save(SAVE_PATH)
 
 # ---------------------------------------------------------------- the catch and the cooler
+func cooler_capacity() -> int:
+	return COOLERS[cooler_tier].room
+
+func set_cooler(tier: int) -> void:
+	if is_instance_valid(boat_cooler):
+		if tier == cooler_tier: return
+		boat_cooler.queue_free()
+	cooler_tier = tier
+	boat_cooler = world.painted(COOLERS[tier].model)
+	boat.add_child(boat_cooler)
+	boat_cooler.position = Vector3(-.91, .225, -.42 + .025*tier)
+	boat_cooler.scale = Vector3(1.+.09*tier, 1.+.16*tier, 1.+.06*tier)
+	boat_cooler.visible = not walking
+
 func cooler_load() -> int:
 	var total := 0
 	for i in Catalog.COUNT: total += hold[i] + scaled[i] + fillets[i]
 	return total
 
 func cooler_full() -> bool:
-	return cooler_load() >= Catalog.COOLER_ROOM
+	return cooler_load() >= cooler_capacity()
 
 func toggle_favorite(i: int) -> void:
 	favorites[i] = not favorites[i]
@@ -593,6 +611,7 @@ func next_goal() -> Array:
 		if favours[i] == 1 and in_cooler(f.wants):
 			return ["Visit " + f.name, f.get("location", "Bring the " + Catalog.NAMES[f.wants].to_lower())]
 	if cooler_full():
+		if cooler_tier + 1 < COOLERS.size(): return ["Cooler full", "Sell or upgrade at Fish House"]
 		if sale_quote().count == 0: return ["Cooler full", "Unstar a fish to sell it"]
 		return ["Sell your catch", "Fish House on the wharf"]
 	for i in FOLK.size():
@@ -904,7 +923,7 @@ func e_action() -> Array:
 		if walker.position.distance_to(Map.spot(name + "_door")) < 1.6: return ["Go in", "enter:" + name]
 	if walker.position.distance_to(world.grill_spot()) < 1.6: return ["Cook", "stove"]
 	if walker.position.distance_to(Map.spot("bench")) < 1.7: return ["Clean fish", "bench"]
-	if walker.position.distance_to(Map.spot("buyer_front")) < 1.8: return ["Sell fish", "buyer"]
+	if walker.position.distance_to(Map.spot("buyer_front")) < 1.8: return ["Fish buyer", "buyer"]
 	var who := folk_near()
 	if who >= 0: return ["Talk to " + FOLK[who].name, "folk:%d" % who]
 	return []
@@ -1173,9 +1192,18 @@ func card_text() -> Dictionary:
 			else:
 				lines = [f.hello, f.after]
 				if not dishes.is_empty(): button = "Give %s" % Catalog.dish_name(dishes[0])
+		"cooler":
+			var next := int(parts[1])
+			var upgrade: Dictionary = COOLERS[next]
+			title = upgrade.title
+			lines = ["Capacity  ·  %d → %d fish" % [cooler_capacity(), upgrade.room],
+				"All your fish and favorites carry over.", "Fits every boat you own."]
+			button = "Upgrade  ·  %d coins" % upgrade.price
+			button2 = "Back"
 		"buyer":
 			var sale := sale_quote()
 			title = "Fish buyer"
+			if cooler_tier + 1 < COOLERS.size(): button2 = "Coolers"
 			if sale.count == 0 and sale.kept > 0:
 				lines = ["All your fish are favorites.", "Tap a starred fish in your backpack to make it available for sale."]
 			elif sale.count == 0:
@@ -1285,7 +1313,25 @@ func card_pressed(second := false) -> void:
 				money += thanks
 				sound(CHIME, -14)
 				toast("%s gave you %d coins for the %s" % [f.name, thanks, Catalog.dish_name(dish).to_lower()])
+		"cooler":
+			var next := int(parts[1])
+			if second:
+				card_item = "buyer"
+			elif next == cooler_tier + 1 and next < COOLERS.size() and pay(COOLERS[next].price):
+				set_cooler(next)
+				card_item = ""
+				sound(CHIME, -12)
+				toast("%s equipped  ·  Room for %d fish" % [COOLERS[next].title, cooler_capacity()])
+			ui_tick = 0
+			save_game()
+			refresh_hud()
+			return
 		"buyer":
+			if second:
+				if cooler_tier + 1 < COOLERS.size():
+					card_item = "cooler:%d" % (cooler_tier+1)
+					refresh_hud()
+				return
 			var sale := sale_quote()
 			if sale.count == 0: return
 			money += sale.value

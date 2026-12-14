@@ -90,7 +90,7 @@ func run() -> void:
 	await key(KEY_ENTER)
 	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
-	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse"]:
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse", "coolers"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
 	# Let the mixer release active streams before shutting the test tree down.
@@ -933,3 +933,60 @@ func lighthouse() -> void:
 	await place(game.Map.LIGHT_BOARD,PI)
 	await key(KEY_E)
 	check(not game.walking,"board again after loading on Lantern Isle")
+
+func coolers() -> void:
+	game.card_item = ""
+	game.hud.panel = ""
+	game.hold.fill(0)
+	game.scaled.fill(0)
+	game.fillets.fill(0)
+	game.dishes.clear()
+	game.favorites.fill(false)
+	game.money = 149
+	await place(game.Map.spot("buyer_front"), PI)
+	await key(KEY_E)
+	await wait(.3)
+	check(game.cooler_capacity() == 16 and game.hud.card_button2.has_area(), "offer coolers with an empty starter cooler")
+	await click(game.hud.card_button2.get_center())
+	await shot("cooler_offer")
+	await click(game.hud.card_button.get_center())
+	check(game.money == 149 and game.cooler_capacity() == 16, "no purchase without enough coins")
+	await click(game.hud.card_button2.get_center())
+	game.money = 550
+	game.hold[0] = 14
+	game.scaled[1] = 1
+	game.fillets[2] = 1
+	game.favorites[0] = true
+	await wait(.3)
+	await shot("cooler_counter")
+	check(game.cooler_full(), "16 mixed fish fill the starter cooler")
+	await click(game.hud.card_button2.get_center())
+	await click(game.hud.card_button.get_center())
+	check(game.money == 400 and game.cooler_capacity() == 32 and not game.cooler_full(), "tin upgrade opens 16 slots")
+	check(game.cooler_load() == 16 and game.sale_quote().kept == 14, "upgrade keeps fish and favorites")
+	game.hold[0] += 16
+	check(game.cooler_full(), "tin cooler fills at 32")
+	await key(KEY_E)
+	await wait(.3)
+	await click(game.hud.card_button2.get_center())
+	await click(game.hud.card_button.get_center())
+	check(game.money == 0 and game.cooler_capacity() == 64, "ice chest costs another 400")
+	game.set_cooler(0)
+	game.load_game()
+	check(game.cooler_capacity() == 64 and game.cooler_load() == 32 and game.favorites[0], "restore ice chest, contents and favorites")
+	await key(KEY_E)
+	await wait(.3)
+	check(not game.hud.card_button2.has_area(), "no more upgrades at maximum capacity")
+	await key(KEY_E)
+	game.hold.fill(1)
+	game.hold[0] += 33
+	game.dishes = [0,1,2,3,4,5,6,7]
+	check(game.cooler_full() and game.cooler_load() == 64, "ice chest fills at 64")
+	game.hud.cooler_page = 0
+	await key(KEY_B)
+	for i in 3:
+		await click(find_hit("more_fish").get_center())
+		check(game.hud.cooler_page == i+1, "reach backpack page %d" % (i+2))
+	await shot("cooler_last_page")
+	await click(find_hit("more_fish").get_center())
+	check(game.hud.cooler_page == 0, "page control wraps to first page")

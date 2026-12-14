@@ -47,6 +47,7 @@ var card_button2 := Rect2()
 var panel := ""
 var selected := 0
 var cooler_page := 0
+var cooler_pages := 1
 # Clickable bits of the open panel: [rect, what].
 var hits: Array = []
 
@@ -263,8 +264,8 @@ func draw_hotbar() -> void:
 				draw_arc(c - Vector2(0, 11), 6, PI, TAU, 12, Color("#7d532d"), 2.5, true)
 				draw_rect(Rect2(c + Vector2(-3, -3), Vector2(6, 4)), GOLD)
 				# The bag shows how full the cooler is, since your catch goes there.
-				var full := load >= Catalog.COOLER_ROOM
-				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "%d/%d" % [load, Catalog.COOLER_ROOM], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, GOLD if full else PAPER)
+				var full: bool = load >= game.cooler_capacity()
+				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "%d/%d" % [load, game.cooler_capacity()], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, GOLD if full else PAPER)
 	# What the rod has on it, just above the hotbar.
 	if active_slot == 1 and panel == "" and card.is_empty() and not reel.active:
 		var label := "%s  ·  %s" % [Catalog.LURES[game.lure], Catalog.COLOURS[game.colour]]
@@ -486,7 +487,7 @@ func draw_backpack() -> void:
 	var goal: int = game.next_level_xp()
 	ink("Level %d   ·   %d%s xp" % [game.level(), game.xp, (" / %d" % goal) if goal > 0 else ""], origin + Vector2(190, 40), 15, MUTED)
 	# Left: the cooler's fish.
-	ink("Cooler  %d / %d" % [load, Catalog.COOLER_ROOM], origin + Vector2(24, 84), 18, INK)
+	ink("Cooler  %d / %d" % [load, game.cooler_capacity()], origin + Vector2(24, 84), 18, INK)
 	var fish := fish_in_cooler()
 	if fish.is_empty() and game.dishes.is_empty():
 		ink("Empty. Catch something!", origin + Vector2(24, 116), 15, MUTED)
@@ -496,10 +497,10 @@ func draw_backpack() -> void:
 	var tiles: Array = []
 	for f in fish: tiles.append(["raw", f])
 	for d in cooked: tiles.append(["dish", [d, cooked[d]]])
-	var pages := maxi(1, ceili(tiles.size()/12.))
-	cooler_page = mini(cooler_page,pages-1)
-	if pages > 1:
-		button(Rect2(origin+Vector2(205,60),Vector2(120,32)), "Page %d / %d  ›" % [cooler_page+1,pages], "more_fish")
+	cooler_pages = maxi(1, ceili(tiles.size()/12.))
+	cooler_page = mini(cooler_page,cooler_pages-1)
+	if cooler_pages > 1:
+		button(Rect2(origin+Vector2(205,60),Vector2(120,32)), "Page %d / %d  ›" % [cooler_page+1,cooler_pages], "more_fish")
 	elif not fish.is_empty():
 		ink("Tap fish to star",origin+Vector2(209,83),14,MUTED)
 	var shown_tiles := mini(tiles.size()-cooler_page*12, 12)
@@ -678,7 +679,7 @@ func click(pos: Vector2) -> bool:
 		var what: String = hit[1]
 		if what == "close": panel = ""
 		elif what == "journal": panel = "journal"
-		elif what == "more_fish": cooler_page = 1-cooler_page
+		elif what == "more_fish": cooler_page = (cooler_page + 1) % cooler_pages
 		elif what.begins_with("star:"): game.toggle_favorite(int(what.substr(5)))
 		elif what == "music":
 			game.music_on = not game.music_on
