@@ -918,12 +918,28 @@ def doorway(x, z_front, base, color, frame='efe6d2', hinge_left=True):
     """A real doorway in a front wall: a dark lobby behind it and a frame round it. The door itself is a separate model.
     Returns the hinge position for the game."""
     half = DOOR_W / 2
-    # The lobby: a dark box behind the opening, so the open door shows a shadowy inside.
-    box((x, base + DOOR_H / 2, z_front - .55), (DOOR_W + .3, DOOR_H + .1, .04), '3a2f28', 0)
-    side_plate(x - half - .1, base + DOOR_H / 2, z_front - .3, .55, DOOR_H, '4a3c32', 1, 0)
-    side_plate(x + half + .1, base + DOOR_H / 2, z_front - .3, .55, DOOR_H, '4a3c32', -1, 0)
-    box((x, base + DOOR_H + .02, z_front - .3), (DOOR_W + .3, .04, .55), '3a2f28', 0)
-    box((x, base + .01, z_front - .3), (DOOR_W + .2, .02, .6), '6b5440', 0)
+    # A recessed entry with room for the door to swing and for the walker to cross.
+    depth = 2.35
+    back = z_front - depth
+    box((x, base + DOOR_H / 2, back), (DOOR_W + .3, DOOR_H + .1, .04), '302c2c', 0)
+    for side in (-1, 1):
+        side_plate(x + side * (half + .02), base + DOOR_H / 2, z_front - depth / 2,
+                   depth, DOOR_H, '584238', -side, 0)
+    box((x, base + DOOR_H + .02, z_front - depth / 2), (DOOR_W + .3, .04, depth), '382f2c', 0)
+    box((x, base + .01, z_front - depth / 2), (DOOR_W + .2, .02, depth), '604537', 0)
+    # Keep the island's random decoration sequence independent of the interior details.
+    state = rng.getstate()
+    for i in range(9):
+        box((x, base + .025, z_front - .13 - i*.26), (DOOR_W + .04, .014, .25), '896349' if i < 4 else '654533')
+    for side in (-1, 1):
+        box((x + side*.51, base + 1., back + .14), (.07, 2., .08), '734e36')
+    box((x, base + .74, back + .18), (1.06, .09, .34), '865838')
+    box((x + .23, base + .93, back + .21), (.16, .26, .16), 'ffbf68')
+    for y in (.81, 1.08):
+        box((x + .23, base + y, back + .21), (.21, .04, .21), '392f29')
+    for i in range(3):
+        box((x - .36 + .095*i, base + .91, back + .19), (.08, .24, .19), ['876348','6a4137','39605a'][i])
+    rng.setstate(state)
     # The frame, standing proud of the wall.
     for side in (-1, 1):
         box((x + side * (half + .1), base + DOOR_H / 2, z_front + .06), (.16, DOOR_H + .1, .14), frame)
@@ -956,8 +972,14 @@ def shop(name, cx, z_front, w, d, wall, trim, roof_color, door_dx=0.0, floors=1.
     x0, x1 = cx - w / 2, cx + w / 2
     z1, z0 = z_front, z_front - d
     top = base + 2.75 * floors
-    # Walls: the core box, then boards on the back and sides, the front leaving the doorway open.
-    box((cx, (base + top) / 2, (z0 + z1) / 2 - .12), (w - .06, top - base, d - .3), tint(wall, .7), 0)
+    # Stop the building core behind the vestibule. Back the weatherboards on both sides of the opening.
+    door_x = cx + door_dx
+    state = rng.getstate()
+    for a, b in [(x0+.03, door_x-DOOR_W/2-.02), (door_x+DOOR_W/2+.02, x1-.03)]:
+        box(((a+b)/2, (base+top)/2, z1-1.34), (b-a, top-base, 2.56), tint(wall,.7), 0)
+    box((door_x, (base+DOOR_H+top)/2, z1-1.34), (DOOR_W+.04, top-base-DOOR_H, 2.56), tint(wall,.7), 0)
+    rng.setstate(state)
+    box((cx, (base + top) / 2, (z0 + z1) / 2 - 1.24), (w - .06, top - base, d - 2.54), tint(wall, .7), 0)
     rows = int((top - base) / .24)
     for k in range(rows):
         y = base + (k + .5) * (top - base) / rows
@@ -966,7 +988,6 @@ def shop(name, cx, z_front, w, d, wall, trim, roof_color, door_dx=0.0, floors=1.
         plate(cx, y, z0, w, hgt, c, .01, -1)
         side_plate(x0, y, (z0 + z1) / 2, d, hgt, c, -1, .01)
         side_plate(x1, y, (z0 + z1) / 2, d, hgt, c, 1, .01)
-    door_x = cx + door_dx
     front_wall_with_door(x0, x1, z1, base, top, wall, door_x)
     for x in (x0, x1):
         for z in (z0, z1):

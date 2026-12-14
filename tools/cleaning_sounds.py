@@ -21,18 +21,16 @@ def save(name, samples):
 
 
 def scrape():
-    # A rasp: bright noise in quick ticks, as the blade's edge catches row after row of scales.
-    n = int(RATE * .14)
-    out, low, prev = [], 0.0, 0.0
-    for i in range(n):
-        t = i / RATE
+    # A short, soft brush with an uneven succession of little ridges.
+    out, low, body = [], 0., 0.
+    for i in range(int(RATE*.125)):
+        t = i/RATE
         noise = rng.uniform(-1, 1)
-        high = noise - prev
-        prev = noise
-        low += .35 * (high - low)
-        ticks = .55 + .45 * max(0, math.sin(2 * math.pi * 95 * t)) ** 6
-        env = min(1, t / .006) * math.exp(-t / .07)
-        out.append(.75 * low * ticks * env)
+        low += .56*(noise-low)
+        body += .14*(low-body)
+        ridges = .38 + .62 * max(0, math.sin(math.tau*(52*t+110*t*t)))**3
+        env = min(1,t/.008) * (1-t/.125)**1.45
+        out.append((low-body*.75)*ridges*env*1.25)
     save('scrape.wav', out)
 
 
@@ -52,16 +50,15 @@ def slice_():
 
 
 def flick():
-    # One scale popping off under the blade: a tiny dry click with a short glassy ping, played many times a stroke.
-    n = int(RATE * .06)
-    out, prev = [], 0.0
-    for i in range(n):
-        t = i / RATE
-        noise = rng.uniform(-1, 1)
-        click = (noise - prev) * math.exp(-t / .0025)
-        prev = noise
-        ping = math.sin(2 * math.pi * 3400 * t) * math.exp(-t / .012) + .5 * math.sin(2 * math.pi * 5150 * t) * math.exp(-t / .007)
-        out.append(.55 * click + .35 * ping)
+    # A rounded wooden pop with a faint higher overtone as the scale lifts.
+    out, low = [], 0.
+    for i in range(int(RATE*.085)):
+        t = i/RATE
+        low += .55*(rng.uniform(-1,1)-low)
+        pop = math.sin(math.tau*(920*t+1.4*(1-math.exp(-t/.004))))
+        glint = math.sin(math.tau*2070*t)
+        env = min(1,t/.0015)*math.exp(-t/.015)
+        out.append(env*(.48*pop+.19*glint+.46*low))
     save('flick.wav', out)
 
 

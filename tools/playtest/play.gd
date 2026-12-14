@@ -318,7 +318,11 @@ func enter_shop(name: String) -> bool:
 	var act: Array = game.e_action()
 	check(not act.is_empty() and act[1] == "enter:" + name, "E by the %s door should go in (got %s)" % [name, act])
 	await key(KEY_E)
+	if name == "lures" or name == "shack":
+		await wait(.13)
+		await shot(name + "_enter")
 	await wait(1.3)
+	check(game.doorway_fade.modulate.a == 0 and game.world.doors[name].rotation.y == 0, "door should close after entering " + name)
 	check(game.inside == name and not game.through_door, "you should be inside the %s" % name)
 	return game.inside == name
 
@@ -334,6 +338,7 @@ func leave() -> void:
 	check(not act.is_empty() and act[1] == "leave", "E by the door inside the %s should leave" % name)
 	await key(KEY_E)
 	await wait(1.3)
+	check(game.doorway_fade.modulate.a == 0 and game.world.doors[name].rotation.y == 0, "door should close after leaving " + name)
 	check(game.inside == "" and not game.through_door, "you should be back outside the %s" % name)
 
 func click_item(id: String) -> void:
@@ -566,10 +571,24 @@ func bench() -> void:
 	check(game.cleaning.active, "the bench should open")
 	await frames(20)
 	await shot("bench")
+	game.hold[3] -= 1
 	game.cleaning.lay(3, false)
 	game.cleaning.stage = game.cleaning.Stage.SCALE
 	await frames(10)
 	await shot("bench_fish")
+	var scales: int = game.cleaning.scales_left
+	var spot: Vector2 = screen(game.cleaning.scale_world[scales / 2])
+	await click(spot)
+	check(game.cleaning.scales_left < scales and game.cleaning.next_tick > 0 and game.cleaning.next_scrape > 0, "scaling should trigger both sound layers")
+	game.cleaning.start_cutting()
+	var cut: Array = game.cleaning.cut_ends(game.cleaning.current_cut)
+	game.cleaning.pointer = cut[0].lerp(cut[1], .45)
+	game.cleaning.slice(cut[0])
+	game.cleaning.slice(game.cleaning.pointer)
+	game.cleaning.dragging = true
+	await frames(4)
+	await shot("bench_cut")
+	game.cleaning.dragging = false
 	await key(KEY_E)
 	await frames(10)
 	check(not game.cleaning.active, "E should finish at the bench")

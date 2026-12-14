@@ -47,11 +47,16 @@ for i in range(32):
 mix += .14*np.roll(mix, round(rate*.38)) + .07*np.roll(mix, round(rate*.69))
 # A slow wash with each swell fading completely before it wraps.
 t = np.arange(rate*10)/rate
+score = mix
+mix = np.zeros_like(score)
 for start in np.arange(0,length/rate,6.8):
     noise = sosfilt(butter(2,[140,1350],fs=rate,btype='band',output='sos'),rng.standard_normal(len(t)))
     add(start, .092*noise*np.sin(t*np.pi/10)**3)
+# Retain the original gain on the melody. Lower the surf alone by 4 dB.
+peak = np.max(np.abs(score + mix))
+mix = score + mix * 10**(-4/20)
 path = Path(__file__).resolve().parents[1]/'assets/audio/shore.ogg'
-subprocess.run(['ffmpeg','-loglevel','error','-y','-f','f32le','-ar',str(rate),'-ac','1','-i','-','-c:a','libvorbis','-q:a','3',str(path)],input=(mix*.8/max(abs(mix))).astype('<f4').tobytes(),check=True)
+subprocess.run(['ffmpeg','-loglevel','error','-y','-f','f32le','-ar',str(rate),'-ac','1','-i','-','-c:a','libvorbis','-q:a','3',str(path)],input=(mix*.8/peak).astype('<f4').tobytes(),check=True)
 
 # Short pan hiss for the first flip, with scattered pops in the tail.
 from scipy.io.wavfile import write

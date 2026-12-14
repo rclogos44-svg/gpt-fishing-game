@@ -127,11 +127,13 @@ def coolers():
 def knife():
     # A filleting knife: a long thin steel blade with a bright edge, a riveted wooden handle. Blade along +x.
     m = Model()
-    pts = [(0, .0), (.32, .0), (.30, .035), (.18, .05), (0, .05)]
-    for z, out in ((.006, 1), (-.006, -1)):
-        m.polygon([(x, y, z) for x, y in pts], 'c9d3d6', (0, 0, out), .02)
-    m.polygon([(0, -.002, .007), (.32, -.002, .007), (.32, .006, .007), (0, .008, .007)], 'f4f8f8', (0, 0, 1))
-    m.polygon([(0, -.002, -.007), (.32, -.002, -.007), (.32, .006, -.007), (0, .008, -.007)], 'f4f8f8', (0, 0, -1))
+    # Closed mesh so the overhead view always sees one continuous surface.
+    outline = [(0, 0), (.32, 0), (.30, .035), (.18, .05), (0, .05)]
+    for z, out in ((.007, 1), (-.007, -1)):
+        m.polygon([(x, y, z) for x, y in outline], 'c9d3d6', (0, 0, out), .02)
+    for (x,y), (u,v) in zip(outline, outline[1:] + outline[:1]):
+        m.polygon([(x,y,-.007), (u,v,-.007), (u,v,.007), (x,y,.007)],
+                  'edf4f3' if u < x else 'a7b6bd', (v-y,x-u,0))
     m.box((-.01, .025, 0), (.02, .07, .03), '8d969a')
     m.box((-.08, .025, 0), (.14, .05, .028), '6b4632')
     for x in (-.11, -.05):

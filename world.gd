@@ -18,8 +18,8 @@ var lamps: Array[MeshInstance3D] = []
 var doors := {}
 var gulls: Array[Node3D] = []
 # Where the grill stands, from the shack door, and which way its cooking side faces.
-const GRILL_FROM_DOOR := Vector3(-3.1, 0, 2.5)
-const GRILL_TURN := .5
+const GRILL_FROM_DOOR := Vector3(6.5, 0, -1.75)
+const GRILL_TURN := 0.0
 var grill: Node3D
 var swimmers: Array[Node3D] = []
 var swim_homes: Array[Vector3] = []

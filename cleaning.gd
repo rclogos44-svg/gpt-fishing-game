@@ -627,16 +627,16 @@ func scrape(hit: Vector3, moved: float, pos: Vector2) -> void:
 	if popped>0:
 		idle=0.0
 		if clock>=next_tick:
-			tick.pitch_scale=randf_range(.85,1.35)+clampf(stroke_speed/80.0,0,.25)
-			tick.volume_db=-23+minf(popped,6)*1.2
+			tick.pitch_scale=randf_range(.97,1.04)+minf(popped,6)*.025
+			tick.volume_db=-21+minf(popped,6)*.9
 			tick.play()
-			next_tick=clock+.028
+			next_tick=clock+.042
 		if clock>=next_scrape:
 			sound.stream=SCRAPE
-			sound.pitch_scale=randf_range(.95,1.2)
-			sound.volume_db=-25+clampf(stroke_speed/8.0,0,5)
+			sound.pitch_scale=clampf(.91+stroke_speed*.006,.91,1.13)
+			sound.volume_db=-23+clampf(stroke_speed/8.0,0,4)
 			sound.play()
-			next_scrape=clock+.11
+			next_scrape=clock+.14
 	else: flecks.emitting=false
 	# The last few stragglers flick off on their own: room for error.
 	if scales_left>0 and scales_left<=maxi(2,int(.025*scale_spot.size())):
@@ -755,6 +755,15 @@ func panel(rect: Rect2, color: Color, radius := 12) -> void:
 	style.set_corner_radius_all(radius)
 	overlay.draw_style_box(style,rect)
 
+# Clip the HUD guides behind the moving tool, including the filled part of a stroke.
+func tool_outline() -> PackedVector2Array:
+	var corners:=PackedVector2Array()
+	for x in [-.15,.32]:
+		for y in [-.01,.06]:
+			for z in [-.017,.017]:
+				corners.append(game.camera.unproject_position(knife.to_global(Vector3(x,y,z))))
+	return Geometry2D.convex_hull(corners)
+
 func draw_overlay() -> void:
 	if not active: return
 	var hud:Control=game.hud
@@ -797,6 +806,7 @@ func draw_overlay() -> void:
 		var left:="%d scales left" % scales_left if scales_left>0 else "Clean!"
 		overlay.draw_string(font,Vector2(bar.position.x,bar.position.y-9),left,HORIZONTAL_ALIGNMENT_CENTER,bar.size.x,14,gold if glowing else paper)
 	elif stage==Stage.CUT:
+		var outline:=tool_outline()
 		# Every cut still to make is a dotted white line; the next one is brighter, and fills in as the knife runs along it.
 		for k in cuts.size():
 			if cut_done[k]: continue
@@ -805,7 +815,16 @@ func draw_overlay() -> void:
 			var b:Vector2=ends[1]
 			var now:=k==current_cut
 			var color:=Color(1,1,1,(.75+.25*sin(clock*6)) if now else .45)
-			overlay.draw_dashed_line(a,b,color,3.0 if now else 2.0,9.0,true)
-			if now:
+			if a.distance_to(b)<1: continue
+			for segment in Geometry2D.clip_polyline_with_polygon(PackedVector2Array([a,b]),outline):
+				var start:Vector2=segment[0]
+				var end:Vector2=segment[-1]
+				overlay.draw_dashed_line(start,end,color,3.0 if now else 2.0,9.0,true)
+				if not now: continue
+				var lo:=a.distance_to(start)/a.distance_to(b)
+				var hi:=a.distance_to(end)/a.distance_to(b)
 				for j in CUT_BINS:
-					if covered[j]: overlay.draw_line(a.lerp(b,j/float(CUT_BINS)),a.lerp(b,(j+1)/float(CUT_BINS)),Color("#c4553f"),3.0,true)
+					if not covered[j]: continue
+					var t0:=maxf(minf(lo,hi),j/float(CUT_BINS))
+					var t1:=minf(maxf(lo,hi),(j+1)/float(CUT_BINS))
+					if t1>t0: overlay.draw_line(a.lerp(b,t0),a.lerp(b,t1),Color("#c4553f"),3.0,true)

@@ -363,6 +363,11 @@ def grill():
         m.egg((.66 + .03 * k, .25, .12 + .02 * (k % 2)), (.04, .03, .04), '2a2624', 6)
     m.limb((.52, .58, .2), (.56, .2, .32), .008, .008, '6f7878', 4)
     m.limb((.55, .58, .2), (.6, .2, .3), .008, .008, '6f7878', 4)
+    # A little apron of sandstone between the house and the yard.
+    for i in range(4):
+        for j in range(4):
+            m.box(((i-1.5)*.61, -.019, j*.55-.58), (.595, .06, .535),
+                  ['b6a289', 'c1ae95', 'aa9b87', 'bba68b'][(i*3+j*5+j//2)%4])
     m.save('shack_grill')
 
 

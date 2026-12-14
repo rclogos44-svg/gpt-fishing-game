@@ -75,6 +75,7 @@ var phase := Phase.SAIL
 var walking := true
 var inside := ""
 var through_door := false
+var doorway_fade := ColorRect.new()
 var launching := false
 var active_slot := Slot.ROD
 var frame := Vector3.ZERO
@@ -345,6 +346,11 @@ func _ready() -> void:
 	touch.game = self
 	touch.hud = hud
 	canvas.add_child(touch)
+	canvas.add_child(doorway_fade)
+	doorway_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	doorway_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	doorway_fade.color = Color("#152426")
+	doorway_fade.modulate.a = 0.0
 	for record in [hold, scaled, fillets, counts, biggest, biggest_lure]: record.resize(Catalog.COUNT)
 	for i in Catalog.COUNT:
 		hold[i] = 0
@@ -869,7 +875,7 @@ func enter(name: String) -> void:
 	var hinge: Vector3 = door.position
 	var mid := hinge.x + .48
 	var front := Vector3(mid, Map.ground(mid, hinge.z + 1.0), hinge.z + 1.0)
-	var mouth := Vector3(mid, hinge.y, hinge.z + .05)
+	var mouth := Vector3(mid, front.y, hinge.z + .05)
 	var lobby := Vector3(mid, hinge.y, hinge.z - .45)
 	var go := create_tween()
 	var lead := Vector2(front.x - walker.position.x, front.z - walker.position.z)
@@ -882,8 +888,10 @@ func enter(name: String) -> void:
 	go.parallel().tween_property(door, "rotation:y", 1.5, .3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	go.parallel().tween_property(walker, "position", mouth, .3)
 	go.tween_property(walker, "position", lobby, .3)
+	go.parallel().tween_property(doorway_fade, "modulate:a", 1., .21).set_delay(.09)
 	go.tween_callback(arrive.bind(name))
-	go.tween_property(door, "rotation:y", 0.0, .3)
+	go.tween_property(doorway_fade, "modulate:a", 0., .23)
+	go.parallel().tween_property(door, "rotation:y", 0.0, .3)
 
 func arrive(name: String) -> void:
 	inside = name
@@ -925,11 +933,14 @@ func leave_shop() -> void:
 	var out := create_tween()
 	out.tween_property(walker, "rotation:y", walker.rotation.y + wrapf(0.0 - walker.rotation.y, -PI, PI), .1)
 	out.parallel().tween_property(walker, "position", room.origin + room.door + Vector3(0, 0, .2), .22)
+	out.parallel().tween_property(doorway_fade, "modulate:a", 1., .22)
 	out.tween_callback(step_outside)
 
 func leave_shack() -> void:
 	through_door = true
-	step_outside()
+	var out := create_tween()
+	out.tween_property(doorway_fade, "modulate:a", 1., .2)
+	out.tween_callback(step_outside)
 
 func step_outside() -> void:
 	var name := inside
@@ -951,10 +962,11 @@ func step_outside() -> void:
 	camera_pull = 1.0
 	update_camera(1.0)
 	var go := create_tween()
-	go.tween_property(door, "rotation:y", 1.5, .22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	door.rotation.y = 1.5
+	go.tween_property(doorway_fade, "modulate:a", 0., .23)
 	go.parallel().tween_property(walker, "position", front, .5).set_delay(.08)
 	go.tween_property(door, "rotation:y", 0.0, .3)
-	go.parallel().tween_callback(func(): through_door = false)
+	go.tween_callback(func(): through_door = false)
 	ui_tick = 0
 
 # ---------------------------------------------------------------- shop cards
@@ -1291,7 +1303,7 @@ func _input(event: InputEvent) -> void:
 			hud.queue_redraw()
 			get_viewport().set_input_as_handled()
 		return
-	if launching: return
+	if launching or through_door: return
 	if grill_fish >= 0:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode in [KEY_ESCAPE, KEY_E]:
@@ -1781,7 +1793,7 @@ func _physics_process(dt: float) -> void:
 # The rod shows while it's your slot or while you fish; the cooler is carried in front when it's your slot.
 func sync_hands() -> void:
 	var fishing := phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL, Phase.LANDED]
-	var rod_out := inside == "" and sleep_time <= 0 and not launching and (fishing or (active_slot == Slot.ROD and phase == Phase.SAIL))
+	var rod_out := inside == "" and not through_door and sleep_time <= 0 and not launching and (fishing or (active_slot == Slot.ROD and phase == Phase.SAIL))
 	rod.visible = rod_out
 	walker.visible = walking
 	if not rod_out: line_mesh.hide()
