@@ -923,9 +923,9 @@ def doorway(x, z_front, base, color, frame='efe6d2', hinge_left=True):
     back = z_front - depth
     box((x, base + DOOR_H / 2, back), (DOOR_W + .3, DOOR_H + .1, .04), '302c2c', 0)
     for side in (-1, 1):
-        side_plate(x + side * (half + .02), base + DOOR_H / 2, z_front - depth / 2,
+        side_plate(x + side * (half + .006), base + DOOR_H / 2, z_front - depth / 2,
                    depth, DOOR_H, '584238', -side, 0)
-    box((x, base + DOOR_H + .02, z_front - depth / 2), (DOOR_W + .3, .04, depth), '382f2c', 0)
+    box((x, base + DOOR_H + .005, z_front - depth / 2), (DOOR_W + .3, .04, depth), '382f2c', 0)
     box((x, base + .01, z_front - depth / 2), (DOOR_W + .2, .02, depth), '604537', 0)
     # Keep the island's random decoration sequence independent of the interior details.
     state = rng.getstate()
@@ -992,7 +992,8 @@ def shop(name, cx, z_front, w, d, wall, trim, roof_color, door_dx=0.0, floors=1.
     for x in (x0, x1):
         for z in (z0, z1):
             box((x, (base + top) / 2, z), (.16, top - base + .02, .16), trim)
-    box((cx, base + .1, (z0 + z1) / 2), (w + .1, .2, d + .1), '7d7466')
+    # Keep the foundation out of the threshold and the swinging panel.
+    box((cx, base - .07, (z0 + z1) / 2), (w + .1, .14, d + .1), '7d7466')
     hinge = doorway(door_x, z1, base, trim)
     # Windows either side of the door, and one or two in each side wall.
     for wx in (x0 + (door_x - DOOR_W / 2 - x0) / 2, door_x + DOOR_W / 2 + (x1 - door_x - DOOR_W / 2) / 2):
@@ -1925,12 +1926,18 @@ def door_leaf():
     d = Model()
     w, h, color = DOOR_W - .1, DOOR_H - .05, '5a4535'
     t = .07
-    d.box((w / 2, h / 2, -t / 2), (w, h, t), color)
+    # Separate the bottom from the sill. Recess details into the slab so
+    # there are no coplanar panel backs or flashing edges during the swing.
+    d.box((w / 2, (h + .065) / 2, -t / 2), (w, h - .065, t), color)
     raised = tint(color, 1.18)
-    for face, zc in ((1, .012), (-1, -t - .012)):
+    for face, zc in ((1, .008), (-1, -t - .008)):
         for k in range(2):
             d.box((w / 2, .42 + k * .55, zc), (w * .66, .44, .024), raised)
         d.box((w / 2, 1.58, zc), (w * .64, .5, .024), '2f4950')
+        for x in (w*.18,w*.82):
+            d.box((x,1.58,zc+face*.014),(.036,.54,.028),'a37b50')
+        for y in (1.32,1.84):
+            d.box((w*.5,y,zc+face*.014),(w*.61,.035,.028),'a37b50')
         d.egg((w - .12, .95, face * .045 + (-t if face < 0 else 0)), (.04, .04, .035), 'd9b25a', 6)
     d.save('island_door')
 

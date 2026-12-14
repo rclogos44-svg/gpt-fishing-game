@@ -16,6 +16,7 @@ var sunlight := DirectionalLight3D.new()
 var environment := Environment.new()
 var lamps: Array[MeshInstance3D] = []
 var doors := {}
+var beacon := Node3D.new()
 var gulls: Array[Node3D] = []
 # Where the grill stands, from the shack door, and which way its cooking side faces.
 const GRILL_FROM_DOOR := Vector3(6.5, 0, -1.75)
@@ -93,7 +94,7 @@ func depth_texture() -> ImageTexture:
 	var img := Image.create(Map.nx, Map.nz, false, Image.FORMAT_L8)
 	for j in Map.nz:
 		for i in Map.nx:
-			var h: float = Map.heights[j * Map.nx + i]
+			var h := Map.terrain(Map.x0 + Map.cell*i, Map.z0 + Map.cell*j)
 			img.set_pixel(i, j, Color.from_hsv(0, 0, clampf(-h / 16.0, 0, 1)))
 	return ImageTexture.create_from_image(img)
 
@@ -105,6 +106,15 @@ func _ready() -> void:
 	for part in island.find_children("*", "MeshInstance3D", true, false): part.material_override = island_paint
 	add_child(island)
 	camera_solid(island)
+	var isle := painted(preload("res://assets/lantern_isle.glb"))
+	add_child(isle)
+	isle.position = Map.LIGHT
+	camera_solid(isle)
+	add_child(beacon)
+	beacon.position = Map.LIGHT + Vector3(-1,12.3,-1.6)
+	paint("fff2b6").shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for side in [-1,1]:
+		bead(beacon,Vector3(0,0,1.18*side),Vector3(.49,.59,.25),"fff2b6")
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(3200, 3200)
 	mesh_node(self, floor_mesh, paint("347780")).position.y = -15
@@ -266,6 +276,7 @@ func add_folk() -> void:
 		[preload("res://assets/folk_gentleman.glb"), Vector3(14, 1.8, 43.2), 0.0, Vector2(4, 30)],
 		[preload("res://assets/folk_child.glb"), Map.spot("beach") + Vector3(1.5, 0, 2.0), -1.2, null],
 		[preload("res://assets/folk_baker.glb"), Vector3(26, Map.ground(26, 36.45), 36.45), -.18, null],
+		[preload("res://assets/keeper.glb"), Map.KEEPER, -.35, null],
 	]
 	for p in people:
 		var person: Node3D = (p[0] as PackedScene).instantiate()
@@ -305,6 +316,7 @@ func update_light(day_minutes: float) -> void:
 
 func animate(dt: float) -> void:
 	clock += dt
+	beacon.rotation.y = clock*.84
 	for i in swimmers.size():
 		var seed := float(i * 7919 % 997) / 997.0
 		var a := clock * (.16 + .08 * fmod(seed * 5.3, 1.0)) * (1.0 if i % 2 == 0 else -1.0) + seed * TAU

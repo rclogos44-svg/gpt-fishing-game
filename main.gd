@@ -145,7 +145,14 @@ var colours_owned := [true, false, false, false]
 var lure := 0
 var colour := 0
 var charm := -1
-var charms_owned := [false]
+var charms_owned := [false, false, false]
+# Each supper needs fresh catches after accepting it. Completed portions are
+# packed separately so they cannot be given to another villager by mistake.
+const SUPPERS := [[2, 25, 12], [6, 28, 17]]
+const GROUNDS := [["Harbour at night", "Creek or pond", "Harbour or rocks"], ["Sea cave at night", "Hilltop pond", "Open water"]]
+var supper := -1
+var portions := [0, 0, 0] # 0 wanted, 1 landed, 2 cooked and packed
+var keeper_mark: Label3D
 # Cooking, levels and favours: dishes you've cooked (fish indices), experience, and how far each islander's favour has got.
 var dishes: Array = []
 var xp := 0
@@ -479,6 +486,11 @@ func load_game() -> void:
 	for i in mini(saved_favours.size(), favours.size()): favours[i] = clampi(int(saved_favours[i]), 0, 2)
 	var saved_charms: Array = logbook.get_value("island", "charms_owned", [])
 	for i in mini(saved_charms.size(), charms_owned.size()): charms_owned[i] = bool(saved_charms[i])
+	supper = clampi(logbook.get_value("island", "supper", -1), -1, SUPPERS.size()-1)
+	if supper >= 0 and charms_owned[supper+1]: supper = -1
+	var packed: Array = logbook.get_value("island", "portions", [])
+	for i in portions.size():
+		portions[i] = clampi(int(packed[i]),0,2) if supper >= 0 and i < packed.size() else 0
 	charm = clampi(logbook.get_value("island", "charm", -1), -1, Catalog.CHARMS.size() - 1)
 	if charm >= 0 and not charms_owned[charm]: charm = -1
 	built = {}
@@ -506,7 +518,7 @@ func save_game() -> void:
 		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
 		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD,
 		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm,
-		"built": built.keys(), "tank": tank_fish}
+		"supper": supper, "portions": portions, "built": built.keys(), "tank": tank_fish}
 	for key in state: logbook.set_value("island", key, state[key])
 	logbook.save(SAVE_PATH)
 
@@ -540,10 +552,11 @@ func sale_quote() -> Dictionary:
 		quote.fillets += fillets[i]
 		quote.count += n
 		quote.value += roundi((hold[i] + scaled[i] * Catalog.SCALED_PRICE + fillets[i] * Catalog.FILLET_PRICE) * Catalog.PRICE[i])
+	if charm == 1: quote.value = roundi(quote.value * 1.25)
 	return quote
 
 func grip() -> float:
-	return Catalog.GRIP[lure]
+	return Catalog.GRIP[lure] * (1.2 if charm == 2 else 1.)
 
 func luck() -> float:
 	return Catalog.LUCK[colour] * charm_luck()
@@ -564,6 +577,17 @@ func next_level_xp() -> int:
 
 # Derive the next useful step from the save, including favours started out of order.
 func next_goal() -> Array:
+	if supper >= 0:
+		var progress := "%s  %d/3" % [Catalog.CHARMS[supper+1], portions.count(2)]
+		for i in 3:
+			var k: int = SUPPERS[supper][i]
+			if portions[i] == 1 and in_cooler(k): return [progress, "Grill " + Catalog.NAMES[k].to_lower()]
+		if portions.count(2) == 3: return [progress, "Return to Lantern Isle"]
+		for i in 3:
+			if portions[i] != 2:
+				return ["Catch " + Catalog.NAMES[SUPPERS[supper][i]].to_lower(), GROUNDS[supper][i] + "  ·  %d/3" % portions.count(2)]
+	if actor().position.distance_to(Map.LIGHT) < 17 and not charms_owned[2]:
+		return ["Lantern Isle", "Meet Finn by the tower" if walking else "Dock at the south pier"]
 	for i in FOLK.size():
 		var f: Dictionary = FOLK[i]
 		if favours[i] == 1 and in_cooler(f.wants):
@@ -589,6 +613,7 @@ func next_goal() -> Array:
 	if tank_fish.is_empty():
 		if not tank_ready().is_empty(): return ["Stock your aquarium", "Visit your basement"]
 		return ["Catch a small tank fish", "Keep it whole"]
+	if not charms_owned[2]: return ["Sail to Lantern Isle", "Southeast of the jetty"]
 	if counts.has(0): return ["Find a new species", "%d / %d in your journal" % [Catalog.COUNT-counts.count(0), Catalog.COUNT]]
 	for plan in BUILDS:
 		if build_blocked(plan) == "":
@@ -613,13 +638,18 @@ func cookable() -> Array:
 		if hold[i] + scaled[i] + fillets[i] > 0: out.append(i)
 	return out
 
+func packing_for_keeper(k: int) -> bool:
+	if supper < 0: return false
+	var index: int = SUPPERS[supper].find(k)
+	return index >= 0 and portions[index] == 1
+
 func grill_action(second: bool) -> void:
 	var fish := cookable()
 	if fish.is_empty() or grill_fish >= 0: return
 	if second:
 		stove_pick = (stove_pick + 1) % fish.size()
 		return
-	if dishes.size() >= DISH_ROOM:
+	if dishes.size() >= DISH_ROOM and not packing_for_keeper(fish[stove_pick % fish.size()]):
 		toast("Give a dish away to make room.")
 		return
 	grill_fish = fish[stove_pick % fish.size()]
@@ -640,17 +670,21 @@ func end_grill(served: bool) -> void:
 	refresh_hud()
 
 func cook(fish: int) -> void:
-	if dishes.size() >= DISH_ROOM:
+	if dishes.size() >= DISH_ROOM and not packing_for_keeper(fish):
 		toast("Your basket's full: give some dishes away first.")
 		return
 	if hold[fish] > 0: hold[fish] -= 1
 	elif scaled[fish] > 0: scaled[fish] -= 1
 	elif fillets[fish] > 0: fillets[fish] -= 1
 	else: return
-	dishes.append(fish)
 	sound(CHIME, -14)
 	gain_xp(XP_DISH)
-	toast("Cooked: %s" % Catalog.dish_name(fish))
+	if packing_for_keeper(fish):
+		portions[SUPPERS[supper].find(fish)] = 2
+		toast("Packed for Finn  ·  %s  ·  %d/3" % [Catalog.NAMES[fish], portions.count(2)])
+	else:
+		dishes.append(fish)
+		toast("Cooked: %s" % Catalog.dish_name(fish))
 
 func in_cooler(fish: int) -> bool:
 	return hold[fish] + scaled[fish] + fillets[fish] > 0
@@ -778,7 +812,7 @@ func folk_near() -> int:
 
 # A gold "!" floats over anyone with something for you: hungry and ready for a favour, or waiting on a fish you have.
 func add_favour_marks() -> void:
-	for f in FOLK:
+	for f in FOLK + [{"who": 6}]:
 		var mark := Label3D.new()
 		mark.text = "!"
 		mark.font_size = 96
@@ -790,9 +824,11 @@ func add_favour_marks() -> void:
 		mark.no_depth_test = false
 		world.folk[f.who][0].add_child(mark)
 		mark.position = Vector3(0, 2.75, 0)
-		favour_marks.append(mark)
+		if f.who == 6: keeper_mark = mark
+		else: favour_marks.append(mark)
 
 func update_favour_marks() -> void:
+	keeper_mark.visible = inside == "" and not charms_owned[2] and (supper < 0 or portions.count(2) == 3)
 	for i in favour_marks.size():
 		var f: Dictionary = FOLK[i]
 		var ready: bool = level() >= f.level and (favours[i] == 0 or (favours[i] == 1 and in_cooler(f.wants)))
@@ -832,7 +868,9 @@ func set_walking(value: bool, feet: Vector3) -> void:
 	if value: walker.rotation.x = 0
 
 func near_jetty_board() -> bool:
-	return walking and inside == "" and walker.position.distance_to(Map.spot("jetty_board")) < 3.0 and boat.position.distance_to(Map.spot("boat_berth")) < 1.5
+	if not walking or inside != "": return false
+	if boat.position.distance_to(Map.LIGHT_BERTH) < 1.5: return walker.position.distance_to(Map.LIGHT_BOARD) < 2.6
+	return walker.position.distance_to(Map.spot("jetty_board")) < 3.0 and boat.position.distance_to(Map.spot("boat_berth")) < 1.5
 
 func near_berth() -> bool:
 	return not walking and boat.position.distance_to(Map.spot("boat_berth")) < 6.0
@@ -857,8 +895,10 @@ func e_action() -> Array:
 		if shops[inside].at_door(walker.position - shops[inside].origin): return ["Leave", "leave"]
 		return []
 	if not walking:
+		if boat.position.distance_to(Map.LIGHT_BERTH) < 5.: return ["Dock", "light_dock"]
 		if near_berth(): return ["Dock", "dock"]
 		return []
+	if walker.position.distance_to(Map.KEEPER) < 2.35: return ["Talk to Finn", "keeper"]
 	if near_jetty_board(): return ["Board", "board"]
 	for name in ["shack", "lures", "clothes", "pets", "boats"]:
 		if walker.position.distance_to(Map.spot(name + "_door")) < 1.6: return ["Go in", "enter:" + name]
@@ -882,6 +922,15 @@ func interact() -> void:
 		"sleep":
 			bedside = walker.position
 			sleep_time = 4.0
+		"light_dock":
+			boat.position = Map.LIGHT_BERTH
+			boat.rotation.y = -PI / 2
+			set_walking(true, Map.LIGHT_BOARD)
+			walker.rotation.y = PI
+			active_slot = Slot.ROD
+		"keeper":
+			card_item = "keeper"
+			card_shop = ""
 		"dock":
 			boat.position = Map.spot("boat_berth")
 			boat.rotation.y = PI / 2
@@ -944,7 +993,7 @@ func enter(name: String) -> void:
 		go.parallel().tween_property(walker, "position", front, clampf(lead.length() / 3.3, .12, .6))
 	go.tween_callback(func(): turn_from = walker.rotation.y)
 	go.tween_method(func(t: float): walker.rotation.y = lerp_angle(turn_from, PI, t), 0.0, 1.0, .1)
-	go.parallel().tween_property(door, "rotation:y", 1.5, .3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	go.parallel().tween_property(door, "rotation:y", 1.42, .3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	go.parallel().tween_property(walker, "position", mouth, .3)
 	go.tween_property(walker, "position", lobby, .3)
 	go.parallel().tween_property(doorway_fade, "modulate:a", 1., .21).set_delay(.09)
@@ -1021,10 +1070,10 @@ func step_outside() -> void:
 	camera_pull = 1.0
 	update_camera(1.0)
 	var go := create_tween()
-	door.rotation.y = 1.5
+	door.rotation.y = 1.42
 	go.tween_property(doorway_fade, "modulate:a", 0., .23)
 	go.parallel().tween_property(walker, "position", front, .5).set_delay(.08)
-	go.tween_property(door, "rotation:y", 0.0, .3)
+	go.tween_property(door, "rotation:y", 0.0, .3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	go.tween_callback(func(): through_door = false)
 	ui_tick = 0
 
@@ -1047,6 +1096,24 @@ func card_text() -> Dictionary:
 	var button2 := ""
 	var owned := ""
 	match kind:
+		"keeper":
+			title = "Finn the keeper"
+			if charms_owned[2]:
+				lines = ["The light’s burning bright tonight.", "Thanks for keeping me fed out here."]
+				owned = "Both lighthouse charms earned"
+			else:
+				var q := 1 if charms_owned[1] else 0
+				title = "Finn  ·  " + Catalog.CHARMS[q+1]
+				lines = ["Catch fresh fish, then grill all three." if supper < 0 else "My night watch supper"]
+				for i in 3:
+					var k: int = SUPPERS[q][i]
+					var step: String = GROUNDS[q][i]
+					if portions[i] == 2: step = "Packed"
+					elif portions[i] == 1 and in_cooler(k): step = "Ready to grill"
+					lines.append("%s  ·  %s" % [Catalog.NAMES[k], step])
+				if supper < 0: button = "Accept quest"
+				elif portions.count(2) == 3: button = "Deliver supper"
+				else: owned = "%d / 3 packed for Finn" % portions.count(2)
 		"stove":
 			title = "Grandad's grill"
 			var fish := cookable()
@@ -1055,6 +1122,7 @@ func card_text() -> Dictionary:
 			else:
 				var k: int = fish[stove_pick % fish.size()]
 				lines = ["%s  →  %s" % [Catalog.NAMES[k], Catalog.dish_name(k)], "Dishes  %d / %d" % [dishes.size(), DISH_ROOM], "Islanders love a hot dish, and ask favours after."]
+				if packing_for_keeper(k): lines[2] = "This dish will be packed for Finn."
 				button = "Cook it"
 				if fish.size() > 1: button2 = "Another fish"
 		"plans":
@@ -1152,12 +1220,29 @@ func card_text() -> Dictionary:
 			lines = [info[2], "%d coins" % info[1], "Coming soon."]
 			owned = "Not for sale yet"
 	var note := "%d coins" % money
+	if kind == "keeper": note = Catalog.CHARM_NOTES[2 if charms_owned[1] else 1] if not charms_owned[2] else "Lantern Isle"
 	if kind in ["stove", "folk", "tank"]: note = "Level %d" % level()
 	return {"title": title, "lines": lines, "button": button, "button2": button2, "owned": owned, "note": note}
 
 func card_pressed(second := false) -> void:
 	var parts := card_item.split(":")
 	match parts[0]:
+		"keeper":
+			if charms_owned[2] or walker.position.distance_to(Map.KEEPER) >= 2.35: return
+			if supper < 0:
+				supper = 1 if charms_owned[1] else 0
+				portions.fill(0)
+				toast("Finn’s supper  ·  See your backpack for the list")
+			elif portions.count(2) == 3:
+				charm = supper + 1
+				charms_owned[charm] = true
+				supper = -1
+				portions.fill(0)
+				gain_xp(100)
+				sound(CHIME,-10)
+				toast("%s equipped  ·  %s" % [Catalog.CHARMS[charm],Catalog.CHARM_NOTES[charm]],5.)
+			else: return
+			card_item = ""
 		"plans":
 			if second: build_pick = (build_pick + 1) % BUILDS.size()
 			else: build(BUILDS[build_pick])
@@ -1244,9 +1329,32 @@ func card_pressed(second := false) -> void:
 # ---------------------------------------------------------------- the boat launch
 # You leave the boat shop and watch: the truck backs your new boat down the slipway on its trailer, the boat floats
 # off, the truck pulls away, and you're aboard.
+func ramp_height(x: float, z: float) -> float:
+	var h := Map.deck_at(x,z)
+	return (h if h > -50 else Map.terrain(x,z)) + .03
+
 func launch_boat(k: int) -> void:
 	launching = true
 	through_door = true
+	var fade := create_tween()
+	fade.tween_property(doorway_fade,"modulate:a",1.,.22)
+	fade.tween_callback(show_launch.bind(k))
+
+func axle(vehicle: Node3D, x: float, y: float, z: float, radius: float) -> Array:
+	var pair := []
+	for side in [-1,1]:
+		var wheel := world.painted(preload("res://assets/tow_wheel.glb"))
+		vehicle.add_child(wheel)
+		wheel.position = Vector3(side*x,y,z)
+		wheel.scale = Vector3.ONE*(radius/.48)
+		if side < 0: wheel.rotation.y = PI
+		pair.append(wheel)
+	return pair
+
+func show_launch(k: int) -> void:
+	hud.hide()
+	touch.hide()
+	hud.toast = ""
 	var room: Node3D = shops["boats"]
 	room.hide()
 	inside = ""
@@ -1261,50 +1369,65 @@ func launch_boat(k: int) -> void:
 	var cargo := world.painted(BOAT_MODELS[k])
 	add_child(truck)
 	add_child(trailer)
+	var wheels := axle(truck,.81,.38,1.10,.48) + axle(truck,.81,.38,-1.15,.48)
+	var rollers := axle(trailer,.72,.30,-.5,.37)
 	trailer.add_child(cargo)
-	cargo.position = Vector3(0, .62, -.6)
+	cargo.name = "LaunchHull"
+	cargo.position = Vector3(0, .87, -.6)
 	cargo.rotation.y = PI / 2
-	# The truck faces up the yard (-z) and reverses, trailer first, toward the water (+z).
-	truck.rotation.y = PI
-	trailer.rotation.y = PI
-	var start_z := top.z - 9.0
+	boat.hide()
+	var start_z := top.z - 9.
+	var stop_z := top.z + 8.9
+	var face_yard := Basis(Vector3.UP, PI)
 	var set_rig := func(z: float) -> void:
-		var tz := z + 2.25 + 2.85
-		truck.position = Vector3(top.x, maxf(Map.deck_at(top.x, z), Map.terrain(top.x, z)), z)
-		var ty := maxf(Map.deck_at(top.x, tz), Map.terrain(top.x, tz))
-		trailer.position = Vector3(top.x, ty, tz)
-		trailer.rotation.x = -atan2(ty - truck.position.y, tz - z) * .9
+		# Fit the truck to the two tyre contact patches. Keep the trailer
+		# coupler pinned to the tow ball while its axle crosses the crest.
+		for wheel in wheels: wheel.rotation.x = -signf(wheel.position.x)*(z-start_z)/.48
+		for wheel in rollers: wheel.rotation.x = -signf(wheel.position.x)*(z-start_z)/.37
+		var front := ramp_height(top.x,z-1.1)
+		var rear := ramp_height(top.x,z+1.15)
+		truck.basis = Basis(Vector3.RIGHT,atan2(front-rear,2.25))*face_yard
+		truck.position = Vector3(top.x,lerpf(front,rear,1.1/2.25)+.096,z)
+		var ball := truck.to_global(Vector3(0,.5,-2.27))
+		var axle := ramp_height(top.x,ball.z+3.35)+.52
+		trailer.basis = Basis(Vector3.RIGHT,asin(clampf((ball.y-axle)/3.35,-1.,1.)))*face_yard
+		trailer.position = ball - trailer.basis * Vector3(0,.45,2.85)
+	var follow := func(z: float) -> void:
+		camera.position = Vector3(top.x+12.4,6.6,z+5.6)
+		camera.look_at(Vector3(top.x,.92,z))
 	set_rig.call(start_z)
-	camera.position = top + Vector3(10.5, 6.5, 9.0)
-	camera.look_at(top + Vector3(0, 0, 8.0))
+	follow.call(start_z+3.)
 	var go := create_tween()
-	go.tween_interval(.6)
-	go.tween_method(set_rig, start_z, top.z + 6.5, 4.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	go.tween_property(doorway_fade,"modulate:a",0.,.32)
+	go.tween_method(set_rig,start_z,stop_z,4.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	go.parallel().tween_method(follow,start_z+3.,stop_z+3.,4.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	go.tween_callback(func():
-		sound(SPLASH, -6)
-		var at := cargo.global_transform
-		trailer.remove_child(cargo)
-		add_child(cargo)
-		cargo.global_transform = at)
-	go.tween_method(func(t: float):
-		var from := Vector3(top.x, maxf(0.0, Map.deck_at(top.x, top.z + 9.0)) + .1, top.z + 10.5)
-		cargo.position = from.lerp(Vector3(water.x, 0, water.z), t)
-		cargo.rotation = Vector3(0, PI / 2, 0), 0.0, 1.0, 1.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	go.parallel().tween_method(set_rig, top.z + 6.5, start_z, 3.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT).set_delay(.4)
+		sound(SPLASH,-10)
+		cargo.reparent(self,true))
+	# Tween from the released hull's exact world pose, bow still pointing seaward.
+	go.tween_property(cargo,"global_transform",Transform3D(Basis(Vector3.UP,-PI/2),water),2.25).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	go.parallel().tween_method(follow,stop_z+3.,water.z-1.,2.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	go.parallel().tween_method(set_rig,stop_z,start_z,3.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT).set_delay(.32)
+	go.parallel().tween_property(doorway_fade,"modulate:a",1.,.32).set_delay(3.6)
 	go.tween_callback(func():
 		cargo.queue_free()
 		truck.queue_free()
 		trailer.queue_free()
 		set_boat(k)
+		boat.show()
 		boat.position = Vector3(water.x, 0, water.z)
 		boat.rotation.y = -PI / 2
 		set_walking(false, walker.position)
 		launching = false
+		hud.show()
+		touch.show()
 		through_door = false
 		view_yaw = 0.0
 		frame = boat.position
+		update_camera(1.)
 		toast("Your %s is in the water. Off you go!" % BOATS[k], 4.0)
 		save_game())
+	go.tween_property(doorway_fade,"modulate:a",0.,.32)
 
 # ---------------------------------------------------------------- camera
 func keep_camera_clear(pivot: Vector3, eye: Vector3, dt: float) -> Vector3:
@@ -1672,6 +1795,9 @@ func land_catch() -> void:
 		toast("Cooler full  ·  The %s swam away." % Catalog.NAMES[target], 4.0)
 	else:
 		hold[target] += 1
+		if supper >= 0:
+			var index: int = SUPPERS[supper].find(target)
+			if index >= 0 and portions[index] == 0: portions[index] = 1
 		var line := "%s  ·  %s" % [Catalog.NAMES[target], Catalog.weight_text(kg)]
 		if first: line = "New in your journal!  " + line
 		elif record and counts[target] > 1: line += "  ·  Your biggest!"
@@ -1843,7 +1969,7 @@ func sync_hands() -> void:
 	var fishing := phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL, Phase.LANDED]
 	var rod_out := inside == "" and not through_door and sleep_time <= 0 and not launching and (fishing or (active_slot == Slot.ROD and phase == Phase.SAIL))
 	rod.visible = rod_out
-	walker.visible = walking
+	walker.visible = walking and not launching
 	if not rod_out: line_mesh.hide()
 	carried_cooler.visible = false
 	boat_cooler.visible = not walking

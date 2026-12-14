@@ -3,6 +3,10 @@ extends RefCounted
 # Heights come from the same grid of triangles as the island model, so feet and boats agree with what you see.
 
 const DATA = preload("res://assets/home_island_map.json")
+const LIGHT := Vector3(84, 0, 65)
+const LIGHT_BOARD := LIGHT + Vector3(0, 1.27, 11.6)
+const LIGHT_BERTH := LIGHT + Vector3(2.85, 0, 11.6)
+const KEEPER := LIGHT + Vector3(1.45, 1.25, 2.55)
 const BODY_RADIUS := .29
 # Steeper than this (rise over run) and the ground is a cliff: you can't walk up or down it.
 const MAX_SLOPE := 1.15
@@ -56,6 +60,12 @@ static func load_map() -> void:
 	signs = d.get("signs", [])
 	for r in d.coast: coast.append(float(r))
 	center = Vector2(d.center[0], d.center[1])
+	decks.append([LIGHT.x-1.08,LIGHT.z+6,LIGHT.x+1.08,LIGHT.z+12.95,1.27])
+	blockers.append([LIGHT.x-1,LIGHT.z-1.6,2.52,2.52,true,15])
+	blockers.append([LIGHT.x-1,LIGHT.z+1.05,.83,.67,false,2])
+	blockers.append([KEEPER.x,KEEPER.z,.36,.36,true,3])
+	for tree in [Vector2(-5,1),Vector2(-4,-3.7),Vector2(4.9,-2.7),Vector2(5.6,-.9),Vector2(2,-5.3)]:
+		blockers.append([LIGHT.x+tree.x,LIGHT.z+tree.y,.36,.36,true,5])
 	# Blockers in a coarse grid so each step checks only the few nearby.
 	for k in blockers.size():
 		var b: Array = blockers[k]
@@ -74,6 +84,8 @@ static func spot(name: String) -> Vector3:
 # The bare ground's height (the island model's triangles), or the sea bed under water.
 static func terrain(x: float, z: float) -> float:
 	load_map()
+	var radius := Vector2(x - LIGHT.x, z - LIGHT.z).length()
+	if radius < 14.: return 1.25 - maxf(0.,radius-7.45)*1.38
 	var fi := (x - x0) / cell
 	var fj := (z - z0) / cell
 	var i := clampi(floori(fi), 0, nx - 2)
@@ -145,6 +157,9 @@ static func blocked(x: float, z: float, feet := 0.0) -> bool:
 # or on a cliff face.
 static func ground(x: float, z: float) -> float:
 	var deck := deck_at(x, z)
+	if Vector2(x-LIGHT.x,z-LIGHT.z).length() < 10 and deck < 0:
+		if Vector2(x-LIGHT.x,z-LIGHT.z).length() > 7.24 or blocked(x,z,1.25): return -1
+		return 1.25
 	var h := terrain(x, z)
 	if deck > h - .05 and deck > -50:
 		if blocked(x, z, deck): return -1

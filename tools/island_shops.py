@@ -377,16 +377,31 @@ def boots_wader():
 
 
 # ---------------------------------------------------------------- the truck and the trailer
+def tyre():
+    """A wheel centred on the axle, with the bright hub facing +X."""
+    m = Model()
+    def disc(x, end, radius, color):
+        rings = [[(u,radius*cos(i*pi/8),radius*sin(i*pi/8)) for i in range(16)] for u in (x,end)]
+        for i in range(16):
+            j = (i+1)%16
+            m.polygon([rings[0][i],rings[1][i],rings[1][j],rings[0][j]],color,(0,cos(i*pi/8),sin(i*pi/8)))
+        m.polygon(rings[0],color,(-1,0,0))
+        m.polygon(rings[1],color,(1,0,0))
+    disc(-.11,.11,.48,'292c32')
+    disc(.10,.128,.29,'d6c9a6')
+    disc(.12,.14,.22,'455058')
+    disc(.13,.157,.11,'c2b697')
+    for i in range(5):
+        a = i*2*pi/5
+        m.egg((.142,.166*cos(a),.166*sin(a)),(.021,.029,.029),'ddd4bc',5)
+    m.save('tow_wheel')
+
+
 def truck():
     """An old rounded pickup in sea green, facing +z, its tow ball at the back (-z), standing on the origin."""
     m = Model()
     body, trim = '5f8f8a', 'efe6d2'
-    for side in (-1, 1):
-        for z in (-1.15, 1.1):
-            for j in range(12):
-                a, b = 2 * pi * j / 12, 2 * pi * (j + 1) / 12
-                m.limb((side * .78, .38 + .36 * cos(a), z + .36 * sin(a)), (side * .78, .38 + .36 * cos(b), z + .36 * sin(b)), .12, .12, '2a2f31', 5)
-            m.stack(side * .78, .38, z, [(-.13, .17, .17), (.13, .17, .17)], ['c9c9c0', 'c9c9c0'], 10, .01, 0)
+    # Tyres are attached and rolled by the launch animation.
     m.box((0, .52, 0), (1.5, .3, 3.4), '3a4044')
     # The bonnet and front wings, the cab, the bed with its tailgate.
     m.stack(0, .62, 1.05, [(0, .76, .7), (.45, .74, .68), (.62, .6, .6)], [body, body, tint(body, 1.05)], 10)
@@ -420,9 +435,6 @@ def trailer():
     for side in (-1, 1):
         m.limb((side * .45, .42, .8), (side * .45, .42, -2.2), .05, .05, steel, 5)
         m.box((side * .38, .6, -.6), (.12, .08, 2.8), '6b4f3a')
-        for j in range(12):
-            a, b = 2 * pi * j / 12, 2 * pi * (j + 1) / 12
-            m.limb((side * .72, .3 + .28 * cos(a), -.5 + .28 * sin(a)), (side * .72, .3 + .28 * cos(b), -.5 + .28 * sin(b)), .09, .09, '2a2f31', 5)
         m.egg((side * .72, .62, -.5), (.12, .1, .38), steel, 6)
     m.limb((-.72, .3, -.5), (.72, .3, -.5), .04, .04, steel, 4)
     for z in (.8, -.6, -2.0):
@@ -454,6 +466,7 @@ if __name__ == '__main__':
     coat_oilskin()
     jumper_knit()
     boots_wader()
+    tyre()
     truck()
     trailer()
     print('island shops: three rooms, four lures, three paints, four pets, six clothes, a truck and a trailer')

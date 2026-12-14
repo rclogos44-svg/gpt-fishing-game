@@ -430,11 +430,19 @@ func draw_map() -> void:
 		var q := map_point(Vector2(p.x, p.z), rect)
 		draw_circle(q, 3, INK)
 		ink(place[0], q + Vector2(6, -4), 13, INK)
+	var light := map_point(Vector2(Map.LIGHT.x,Map.LIGHT.z),rect)
+	draw_circle(light,18,Color("#a6b66d"))
+	draw_circle(light,14,Color("#839d52"))
+	draw_rect(Rect2(light-Vector2(4,11),Vector2(8,19)),PAPER)
+	draw_rect(Rect2(light-Vector2(4,4),Vector2(8,6)),Color("#b34a32"))
+	draw_rect(Rect2(light-Vector2(6,13),Vector2(12,4)),INK)
+	draw_circle(light-Vector2(0,16),3,GOLD)
+	ink("Lantern Isle",light-Vector2(91,2),13,PAPER)
 	var me := map_point(player_pos, rect)
 	var ahead := Vector2(sin(player_heading), cos(player_heading))
 	draw_colored_polygon(PackedVector2Array([me + ahead * 10, me + ahead.rotated(2.4) * 7, me + ahead.rotated(-2.4) * 7]), Color("#ad5439"))
 	draw_circle(me, 3, PAPER)
-	ink("▲ You     More islands are coming.", origin + Vector2(24, h - 16), 14, INK)
+	ink("▲ You     Lantern Isle  ·  Dock at the south pier to meet Finn", origin + Vector2(24, h - 16), 14, INK)
 
 func fish_in_cooler() -> Array:
 	var out: Array = []
@@ -518,9 +526,18 @@ func draw_backpack() -> void:
 	if game.dishes.is_empty(): ink("Cook fish on the grill by your shack.", origin + Vector2(24, y + 20), 13, MUTED)
 	else: ink("Cooked fish are the warm tiles. Islanders love them.", origin + Vector2(24, y + 20), 13, MUTED)
 	y += 64.0
-	ink("Favours", origin + Vector2(24, y), 16, INK)
+	ink("Favours" if game.supper < 0 else "Finn  ·  " + Catalog.CHARMS[game.supper+1], origin + Vector2(24, y), 16, INK)
 	var shown := 0
+	if game.supper >= 0:
+		for i in 3:
+			var k: int = game.SUPPERS[game.supper][i]
+			var status: String = game.GROUNDS[game.supper][i]
+			if game.portions[i] == 2: status = "Packed"
+			elif game.portions[i] == 1 and game.in_cooler(k): status = "Ready to grill"
+			ink("%s  ·  %s" % [NAMES[k],status],origin + Vector2(24,y+20+i*18),13,INK)
+		shown = 3
 	for i in game.FOLK.size():
+		if shown >= 3: break
 		var f: Dictionary = game.FOLK[i]
 		var state: int = game.favours[i]
 		var text := ""
@@ -551,15 +568,31 @@ func draw_backpack() -> void:
 				draw_string(sans, r.position + Vector2(0, 84), Catalog.COLOURS[game.colour], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
 			2:
 				if game.charm >= 0:
-					clover(r.get_center() + Vector2(0, -6), 1.0)
+					var c := r.get_center() + Vector2(0,-4)
+					if game.charm == 0: clover(c,1.)
+					elif game.charm == 1:
+						draw_circle(c,19,Color("#96562b"))
+						draw_circle(c,17,GOLD)
+						draw_arc(c,13,0,TAU,36,Color("#ba742e"),2,true)
+						draw_colored_polygon(PackedVector2Array([c+Vector2(0,-11),c+Vector2(7,0),c+Vector2(0,11),c+Vector2(-7,0)]),PAPER)
+					else:
+						for a in [0.,PI/2]:
+							var rope := PackedVector2Array()
+							for j in 49:
+								var t := TAU*j/48
+								rope.append(c+Vector2(sin(t)*18,sin(2*t)*8).rotated(a+.45))
+							draw_polyline(rope,INK,6,true)
+							draw_polyline(rope,Color("#61b8ac"),3,true)
 					draw_string(sans, r.position + Vector2(0, 84), Catalog.CHARMS[game.charm].replace("Four-leaf ", ""), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
 				else:
 					draw_arc(r.get_center() + Vector2(0, -2), 9, PI, TAU, 16, MUTED, 3, true)
 					box(Rect2(r.get_center() + Vector2(-12, -2), Vector2(24, 18)), MUTED, 4)
-					draw_string(sans, r.position + Vector2(0, 84), "Level %d" % Catalog.CHARM_LEVEL, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, MUTED)
-		if s == 2 and game.charms_owned[0]: hits.append([r, "charm"])
-	ink("Grip ×%.2f      Luck ×%.2f" % [Catalog.GRIP[game.lure], game.luck()], right + Vector2(0, 152), 16, INK)
-	ink("Grip widens the reel's green band. Luck brings rarer fish.", right + Vector2(0, 172), 12, MUTED)
+					draw_string(sans, r.position + Vector2(0, 84), "Tap to equip" if game.charms_owned.has(true) else "Lantern Isle", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, MUTED)
+		if s == 2 and game.charms_owned.has(true):
+			hits.append([r,"charm"])
+			ink("›",r.position+Vector2(87,49),20,INK)
+	ink("Grip ×%.2f      Luck ×%.2f" % [game.grip(), game.luck()], right + Vector2(0, 152), 16, INK)
+	ink(Catalog.CHARM_NOTES[game.charm] + "   ·   Tap charm to switch" if game.charm >= 0 else "Grip widens the reel's green band. Luck brings rarer fish.", right + Vector2(0, 172), 12, MUTED)
 	ink("Lures", right + Vector2(0, 200), 14, INK)
 	for k in Catalog.LURES.size():
 		var r := Rect2(right + Vector2((k % 4) * 82, 208 + (k / 4) * 50), Vector2(76, 46))
@@ -657,7 +690,11 @@ func click(pos: Vector2) -> bool:
 			game.lure = int(what.substr(5))
 			game.save_game()
 		elif what == "charm":
-			game.charm = -1 if game.charm == 0 else 0
+			for step in range(1, Catalog.CHARMS.size()+2):
+				var slot: int = (game.charm+1+step) % (Catalog.CHARMS.size()+1) - 1
+				if slot == -1 or game.charms_owned[slot]:
+					game.charm = slot
+					break
 			game.save_game()
 		elif what.begins_with("colour:"):
 			game.colour = int(what.substr(7))

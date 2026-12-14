@@ -90,7 +90,7 @@ func run() -> void:
 	await key(KEY_ENTER)
 	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
-	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites"]:
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
 	# Let the mixer release active streams before shutting the test tree down.
@@ -320,6 +320,7 @@ func fishing() -> void:
 func enter_shop(name: String) -> bool:
 	var door: Vector3 = game.Map.spot(name + "_door")
 	await place(door, PI, 0.0)
+	if name == "lures": await shot("door_closed")
 	var act: Array = game.e_action()
 	check(not act.is_empty() and act[1] == "enter:" + name, "E by the %s door should go in (got %s)" % [name, act])
 	await key(KEY_E)
@@ -683,8 +684,18 @@ func boat() -> void:
 		check(game.launching, "buying a boat should start the launch")
 		await wait(2.0)
 		await shot("launch_tow")
-		await wait(3.0)
-		await shot("launch_float")
+		await wait(2.65)
+		var cargo: Node3D = game.find_child("LaunchHull",true,false)
+		var last := cargo.global_position
+		var smooth := true
+		for tick in 54:
+			await frames(1)
+			if tick == 12: await shot("launch_float")
+			if cargo.global_position.distance_to(last) > .35 or cargo.global_basis.x.z < .92: smooth = false
+			last = cargo.global_position
+		check(smooth and cargo.get_parent() == game, "release the hull without jumping or reversing")
+
+		await shot("launch_release")
 		var t := 0.0
 		while game.launching and t < 20.0:
 			await wait(.5)
@@ -843,3 +854,82 @@ func favorites() -> void:
 	check(not game.favorites[12], "unstar from journal")
 	await click(game.hud.card_button.get_center())
 	check(game.cooler_load() == 0 and game.money > before + expected, "unstarred fish can be sold again")
+
+func lighthouse() -> void:
+	game.hud.panel = ""
+	game.card_item = ""
+	game.favorites.fill(false)
+	game.hold.fill(0)
+	game.fillets.fill(0)
+	game.scaled.fill(0)
+	game.dishes.clear()
+	game.set_walking(false, game.walker.position)
+	game.boat.position = game.Map.LIGHT_BERTH + Vector3(0,0,3)
+	game.frame = game.boat.position
+	game.view_yaw = 0
+	game.view_pitch = .22
+	game.toast_time = 0.01
+	game.day_minutes = 990
+	await wait(.5)
+	await shot("lantern_arrival")
+	check(not game.Map.water(84,65) and game.Map.water(86.85,76.6,1.15),"tower island solid, berth clear")
+	await key(KEY_E)
+	check(game.walking and game.near_jetty_board(),"dock on Lantern Isle")
+	game.hud.panel = "map"
+	await wait(.3)
+	await shot("lantern_map")
+	game.hud.panel = ""
+	game.sprint_on = false
+	await hold_key("ui_up", 3.65)
+	check(game.walker.position.z < game.Map.LIGHT.z+5.0,"walk from pier onto island")
+	check(game.walker.position.distance_to(game.Map.KEEPER)<2.35,"reach Finn on foot without teleporting")
+	for q in 2:
+		await key(KEY_E)
+		check(game.card_item == "keeper","talk to the keeper")
+		await wait(.3)
+		await shot("finn_%d" % q)
+		await click(game.hud.card_button.get_center())
+		check(game.supper == q, "accept supper %d" % q)
+		game.card_item = "keeper"
+		game.card_pressed()
+		check(not game.charms_owned[q+1], "no early reward")
+		game.card_item = ""
+		var first: int = game.SUPPERS[q][0]
+		game.hold[first] = 1
+		game.cook(first)
+		check(game.portions.count(2) == 0,"old fish don't count")
+		for k in game.SUPPERS[q]:
+			game.target = k
+			game.target_size = 1.
+			game.cast_at = game.Map.LIGHT_BERTH
+			game.prize = game.world.painted(game.Catalog.MODELS[k],true)
+			game.add_child(game.prize)
+			game.prize.position = game.cast_at
+			game.land_catch()
+			await wait(2.)
+			check(game.packing_for_keeper(k),"requested catch should be ready to grill")
+			game.cook(k)
+		game.save_game()
+		game.portions.fill(0)
+		game.load_game()
+		check(game.portions.count(2) == 3 and game.supper == q,"packed supper persists")
+		await key(KEY_E)
+		await wait(.25)
+		await click(game.hud.card_button.get_center())
+		check(game.charm == q+1 and game.charms_owned[q+1] and game.supper == -1,"earn charm once")
+		game.hud.panel = "backpack"
+		await wait(.3)
+		await shot("charm_%d" % q)
+		if q == 0:
+			game.hold[0] = 4
+			check(game.sale_quote().value == 25,"coin sale bonus")
+			game.hold[0] = 0
+		else:
+			check(game.grip() > game.Catalog.GRIP[game.lure],"knot improves grip")
+			await click(find_hit("charm").get_center())
+			check(game.charm == -1,"unequip charm")
+		game.hud.panel = ""
+		await frames(3)
+	await place(game.Map.LIGHT_BOARD,PI)
+	await key(KEY_E)
+	check(not game.walking,"board again after loading on Lantern Isle")

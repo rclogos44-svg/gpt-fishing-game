@@ -116,10 +116,10 @@ const LIKES = [
 	{9:2.6,5:2.6,14:2.6,15:2.2,10:2.0,13:1.6,16:1.6, 28:2.6,26:1.2},
 	{17:2.6,18:2.4,19:2.4,20:2.6,21:2.6,6:2.0,14:1.4, 28:1.6},
 ]
-# Charms, the third slot: only from favours at higher levels, because they would be too strong early on.
-const CHARMS = ["Four-leaf clover"]
-const CHARM_LUCK = [2.0]
-const CHARM_NOTES = ["Doubles your Luck."]
+# Permanent rewards from Pip and the lighthouse keeper. Equip one at a time.
+const CHARMS = ["Four-leaf clover", "Gold Coin", "Tide Knot"]
+const CHARM_LUCK = [2.0, 1.0, 1.0]
+const CHARM_NOTES = ["Double luck", "+25% fish sale value", "+20% reel grip"]
 const CHARM_LEVEL := 5
 
 # Colours and finishes for the second slot: each adds Luck, which brings the rarer fish more often.
