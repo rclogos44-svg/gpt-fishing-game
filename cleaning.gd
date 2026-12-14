@@ -22,6 +22,7 @@ var game: Node
 var active:=false
 var stage:=Stage.PICK
 var species:=-1
+var board_fish: Dictionary = {}
 var from_scaled:=false
 var holder:=Node3D.new()
 var pieces: Array[Node3D]=[]
@@ -168,9 +169,10 @@ func begin() -> void:
 
 func finish() -> void:
 	# A fish left on the board goes back in the cooler as it is: whole, or scaled if the scales are off.
-	if species>=0 and stage in [Stage.SCALE,Stage.CUT]:
-		if stage==Stage.CUT or from_scaled: game.scaled[species]+=1
-		else: game.hold[species]+=1
+	if species>=0 and stage==Stage.DONE:
+		game.add_catch(board_fish,2)
+	elif species>=0 and stage in [Stage.SCALE,Stage.CUT]:
+		game.add_catch(board_fish,1 if stage==Stage.CUT or from_scaled else 0)
 	species=-1
 	clear_board()
 	active=false
@@ -577,8 +579,7 @@ func handle(event: InputEvent) -> void:
 					if pick_rects[i].has_point(event.position):
 						var id:=pick_ids[i]
 						var whole:bool=game.hold[id]>0
-						if whole: game.hold[id]-=1
-						else: game.scaled[id]-=1
+						board_fish = game.pull_fish(id,0 if whole else 1)
 						lay(id,not whole)
 						game.ui_tick=0
 						break
@@ -740,7 +741,7 @@ func advance(dt: float) -> void:
 					piece.scale=piece.scale.lerp(Vector3.ONE*.2,dt*4)
 					if piece.scale.x<.25: piece.hide()
 		if done_time<=0:
-			game.fillets[species]+=1
+			game.add_catch(board_fish,2)
 			species=-1
 			clear_board()
 			game.ui_tick=0

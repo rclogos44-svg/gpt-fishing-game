@@ -79,6 +79,15 @@ var mat_cache: Dictionary
 # Where you are and what you're doing.
 var phase := Phase.SAIL
 var walking := true
+var on_deck := false
+var deck_pos := Vector2.ZERO
+var swim := 0.
+var depth := 0.
+var stroke := 0.
+var water_motion := preload("res://water_motion.gd").new()
+var heel := 0.
+var pitch := 0.
+var stern_speed := 0.
 var inside := ""
 var through_door := false
 var doorway_fade := ColorRect.new()
@@ -140,6 +149,10 @@ var turn_from := 0.0
 var money := 20
 var day_minutes := 540.0
 var hold: Array = []
+var catches: Array = []
+var tank_weights: Array = []
+var in_hand: Dictionary = {}
+var hand_model: Node3D
 var favorites: Array[bool] = []
 var scaled: Array = []
 var fillets: Array = []
@@ -307,6 +320,7 @@ func _ready() -> void:
 	camera.near = .1
 	# Your boat and you sitting in it; you on foot.
 	add_child(boat)
+	add_child(water_motion)
 	boat.add_child(angler)
 	angler.add_child(world.painted(preload("res://assets/angler.glb")))
 	angler.scale = Vector3.ONE * .70
@@ -434,7 +448,7 @@ func sound(sample: AudioStream, volume: float) -> void:
 	audio.play()
 
 func actor() -> Node3D:
-	return walker if walking else boat
+	return walker if walking or on_deck else boat
 
 # ---------------------------------------------------------------- saving
 func load_game() -> void:
@@ -449,6 +463,9 @@ func load_game() -> void:
 		counts[i] = maxi(0, logbook.get_value("journal", key, 0))
 		biggest[i] = float(logbook.get_value("biggest", key, 0.0))
 		biggest_lure[i] = int(logbook.get_value("biggest_lure", key, -1))
+	put_away()
+	catches = logbook.get_value("island","catches",[]).duplicate(true)
+	sync_catches()
 	set_cooler(clampi(logbook.get_value("island", "cooler_tier", 0), 0, COOLERS.size()-1))
 	money = logbook.get_value("island", "coins", 20)
 	music_on = logbook.get_value("island", "music", true)
@@ -502,11 +519,17 @@ func load_game() -> void:
 		for b in BUILDS:
 			if b.key == key: built[key] = true
 	tank_fish = (logbook.get_value("island", "tank", []) as Array).filter(func(k): return k is int and k >= 0 and k < Catalog.COUNT)
+	tank_weights = logbook.get_value("island","tank_weights",[]).duplicate()
 	tank_fish.resize(mini(tank_fish.size(), Cabin.TANK_ROOM[tank_stage()]))
+	while tank_weights.size() < tank_fish.size(): tank_weights.append(0.)
 	refresh_shack()
 	view_yaw = 0.0
 
 func save_game() -> void:
+	# A catch being cleaned is temporarily on the board. Commit only after
+	# the bench has returned it or created the fillet.
+	if cleaning.active and cleaning.species >= 0: return
+	sync_catches()
 	for i in Catalog.COUNT:
 		var key: String = Catalog.KEYS[i]
 		logbook.set_value("favorites", key, favorites[i])
@@ -522,7 +545,7 @@ func save_game() -> void:
 		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
 		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD,
 		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm,
-		"supper": supper, "portions": portions, "built": built.keys(), "tank": tank_fish}
+		"supper": supper, "portions": portions, "built": built.keys(), "tank": tank_fish, "tank_weights": tank_weights, "catches": catches}
 	for key in state: logbook.set_value("island", key, state[key])
 	logbook.save(SAVE_PATH)
 
@@ -549,8 +572,86 @@ func cooler_load() -> int:
 func cooler_full() -> bool:
 	return cooler_load() >= cooler_capacity()
 
+# Preserve per-catch records alongside the three counters used by the bench,
+# quests and older saves. Zero kg denotes an unweighed legacy catch.
+func sync_catches() -> void:
+	var remaining := [hold.duplicate(),scaled.duplicate(),fillets.duplicate()]
+	var kept := []
+	for f in catches:
+		if remaining[f.form][f.id] <= 0: continue
+		remaining[f.form][f.id] -= 1
+		kept.append(f)
+	for i in Catalog.COUNT:
+		for form in 3:
+			for n in remaining[form][i]:
+				kept.append({"id":i,"kg":0.,"form":form,"star":favorites[i]})
+	catches = kept
+
+func add_catch(f: Dictionary, form: int) -> void:
+	f.form = form
+	catches.append(f)
+	[hold,scaled,fillets][form][f.id] += 1
+
+func remove_catch(f: Dictionary) -> void:
+	if is_same(f,in_hand): put_away()
+	for i in catches.size():
+		if is_same(catches[i],f):
+			catches.remove_at(i)
+			[hold,scaled,fillets][f.form][f.id] -= 1
+			return
+
+func pull_fish(id: int, form: int) -> Dictionary:
+	sync_catches()
+	for f in catches:
+		if f.id == id and f.form == form:
+			remove_catch(f)
+			return f
+	return {}
+
+func carrying() -> bool:
+	return not in_hand.is_empty()
+
+func put_away() -> void:
+	if is_instance_valid(hand_model): hand_model.queue_free()
+	hand_model = null
+	in_hand = {}
+
+func show_catch(index: int) -> void:
+	if index >= catches.size() or phase != Phase.SAIL or through_door or launching: return
+	var f: Dictionary = catches[index]
+	var stow := is_same(f,in_hand)
+	put_away()
+	hud.panel = ""
+	if stow: return
+	if depth > .55:
+		toast("Reach shallower water first")
+		return
+	active_slot = Slot.NONE
+	in_hand = f
+	hand_model = world.painted(Catalog.MODELS[f.id],true)
+	var size := Catalog.catch_size(f.id,f.kg)
+	var standing := walking or on_deck
+	var parent := walker.get_child(0) if standing else angler
+	parent.add_child(hand_model)
+	hand_model.scale = Vector3.ONE * size * .88
+	hand_model.position = Vector3(.05,1.17 if standing else 1.12,.39+.17*size)
+	if f.id in Catalog.FLAT: hand_model.get_child(0).rotation.x = PI/2
+	toast("%s  ·  %s" % [Catalog.NAMES[f.id],Catalog.weight_text(f.kg)],1.8)
+	sync_hands()
+
+func star_catch(index: int) -> void:
+	if index >= catches.size(): return
+	var f: Dictionary = catches[index]
+	f.star = not f.star
+	if not f.star: favorites[f.id] = false
+	save_game()
+	refresh_hud()
+
 func toggle_favorite(i: int) -> void:
+	sync_catches()
 	favorites[i] = not favorites[i]
+	for f in catches:
+		if f.id == i: f.star = favorites[i]
 	save_game()
 	refresh_hud()
 	toast("%s  ·  %s" % [Catalog.NAMES[i], "Protected from sale" if favorites[i] else "Available to sell"], 1.8)
@@ -558,18 +659,17 @@ func toggle_favorite(i: int) -> void:
 # The buyer displays and purchases only the stacks in this quote.
 func sale_quote() -> Dictionary:
 	var quote := {"ids": [], "whole": 0, "scaled": 0, "fillets": 0, "count": 0, "value": 0, "kept": 0}
-	for i in Catalog.COUNT:
-		var n: int = hold[i] + scaled[i] + fillets[i]
-		if n == 0: continue
-		if favorites[i]:
-			quote.kept += n
+	sync_catches()
+	var costs := {}
+	for f in catches:
+		if f.star or favorites[f.id]:
+			quote.kept += 1
 			continue
-		quote.ids.append(i)
-		quote.whole += hold[i]
-		quote.scaled += scaled[i]
-		quote.fillets += fillets[i]
-		quote.count += n
-		quote.value += roundi((hold[i] + scaled[i] * Catalog.SCALED_PRICE + fillets[i] * Catalog.FILLET_PRICE) * Catalog.PRICE[i])
+		quote.ids.append(f)
+		quote[["whole","scaled","fillets"][f.form]] += 1
+		quote.count += 1
+		costs[f.id] = costs.get(f.id,0.) + [1.,Catalog.SCALED_PRICE,Catalog.FILLET_PRICE][f.form]*Catalog.PRICE[f.id]
+	for cost in costs.values(): quote.value += roundi(cost)
 	if charm == 1: quote.value = roundi(quote.value * 1.25)
 	return quote
 
@@ -692,10 +792,8 @@ func cook(fish: int) -> void:
 	if dishes.size() >= DISH_ROOM and not packing_for_keeper(fish):
 		toast("Your basket's full: give some dishes away first.")
 		return
-	if hold[fish] > 0: hold[fish] -= 1
-	elif scaled[fish] > 0: scaled[fish] -= 1
-	elif fillets[fish] > 0: fillets[fish] -= 1
-	else: return
+	if not in_cooler(fish): return
+	take_from_cooler(fish)
 	sound(CHIME, -14)
 	gain_xp(XP_DISH)
 	if packing_for_keeper(fish):
@@ -709,9 +807,7 @@ func in_cooler(fish: int) -> bool:
 	return hold[fish] + scaled[fish] + fillets[fish] > 0
 
 func take_from_cooler(fish: int) -> void:
-	if hold[fish] > 0: hold[fish] -= 1
-	elif scaled[fish] > 0: scaled[fish] -= 1
-	elif fillets[fish] > 0: fillets[fish] -= 1
+	pull_fish(fish,0 if hold[fish] > 0 else (1 if scaled[fish] > 0 else 2))
 
 # ---------------------------------------------------------------- building up the shack and the aquarium
 func tank_stage() -> int:
@@ -722,7 +818,7 @@ func tank_stage() -> int:
 
 func refresh_shack() -> void:
 	cabin.show_builds(built)
-	cabin.fill_tank(tank_stage(), tank_fish, world)
+	cabin.fill_tank(tank_stage(), tank_fish, world, tank_weights)
 
 # Why a plan can't be built yet, or "" if it can (coins aside).
 func build_blocked(b: Dictionary) -> String:
@@ -747,8 +843,11 @@ func build(b: Dictionary) -> void:
 # Whole fish in your cooler that fit the tank (cleaned fish can't swim).
 func tank_ready() -> Array:
 	var out: Array = []
-	for i in Catalog.COUNT:
-		if hold[i] > 0 and Catalog.SIZE[i] <= Cabin.TANK_BIGGEST[tank_stage()]: out.append(i)
+	sync_catches()
+	for f in catches:
+		if f.form == 0 and Catalog.SIZE[f.id] <= Cabin.TANK_BIGGEST[tank_stage()]:
+			if is_same(f,in_hand): out.push_front(f)
+			else: out.append(f)
 	return out
 
 func too_big_for_tank() -> Array:
@@ -757,12 +856,14 @@ func too_big_for_tank() -> Array:
 		if hold[i] > 0 and Catalog.SIZE[i] > Cabin.TANK_BIGGEST[tank_stage()]: out.append(i)
 	return out
 
-func put_in_tank(fish: int) -> void:
+func put_in_tank(record: Dictionary) -> void:
+	var fish: int = record.id
 	if tank_fish.size() >= Cabin.TANK_ROOM[tank_stage()] or hold[fish] <= 0: return
-	hold[fish] -= 1
+	remove_catch(record)
+	tank_weights.append(record.kg)
 	var new_kind := not tank_fish.has(fish)
 	tank_fish.append(fish)
-	cabin.fill_tank(tank_stage(), tank_fish, world)
+	cabin.fill_tank(tank_stage(), tank_fish, world, tank_weights)
 	sound(SPLASH, -12)
 	if new_kind: gain_xp(XP_TANK, "The %s swims off into the tank" % Catalog.NAMES[fish].to_lower())
 	else: toast("The %s swims off into the tank" % Catalog.NAMES[fish].to_lower())
@@ -875,6 +976,11 @@ func pay(cost: int) -> bool:
 
 # ---------------------------------------------------------------- walking, boarding and doors
 func set_walking(value: bool, feet: Vector3) -> void:
+	put_away()
+	on_deck = false
+	depth = 0
+	swim = 0
+	step_lift = 0
 	walking = value
 	walker.position = feet
 	airborne = false
@@ -913,10 +1019,11 @@ func e_action() -> Array:
 	if inside != "":
 		if shops[inside].at_door(walker.position - shops[inside].origin): return ["Leave", "leave"]
 		return []
+	if on_deck: return ["Steer", "helm"]
 	if not walking:
 		if boat.position.distance_to(Map.LIGHT_BERTH) < 5.: return ["Dock", "light_dock"]
 		if near_berth(): return ["Dock", "dock"]
-		return []
+		return ["Walk deck", "deck"]
 	if walker.position.distance_to(Map.KEEPER) < 2.35: return ["Talk to Finn", "keeper"]
 	if near_jetty_board(): return ["Board", "board"]
 	for name in ["shack", "lures", "clothes", "pets", "boats"]:
@@ -927,6 +1034,18 @@ func e_action() -> Array:
 	var who := folk_near()
 	if who >= 0: return ["Talk to " + FOLK[who].name, "folk:%d" % who]
 	return []
+
+func leave_helm() -> void:
+	put_away()
+	on_deck = true
+	speed = 0.
+	deck_pos = Vector2(-.45,.22)
+	walker.rotation.y = boat.rotation.y + PI/2
+	walker.position = boat.to_global(Vector3(deck_pos.x,.24,deck_pos.y))
+	angler.hide()
+	walker.show()
+	rod.reparent(walker,false)
+	ui_tick = 0
 
 func interact() -> void:
 	var act := e_action()
@@ -941,6 +1060,9 @@ func interact() -> void:
 		"sleep":
 			bedside = walker.position
 			sleep_time = 4.0
+		"deck": leave_helm()
+		"helm":
+			set_walking(false,walker.position)
 		"light_dock":
 			boat.position = Map.LIGHT_BERTH
 			boat.rotation.y = -PI / 2
@@ -962,6 +1084,7 @@ func interact() -> void:
 			if cooler_load() == 0: toast("Your cooler is empty. Go and catch something!")
 			else:
 				hud.panel = ""
+				put_away()
 				cleaning.begin()
 		"buyer":
 			card_item = "buyer"
@@ -1168,8 +1291,8 @@ func card_text() -> Dictionary:
 				if not big.is_empty(): lines = ["The %s is too big for this tank." % Catalog.NAMES[big[0]].to_lower(), count_line, "A bigger tank from the plans will fit it."]
 				else: lines = ["Bring a whole fish home in your cooler.", count_line, "Cleaned fish can't swim!"]
 			else:
-				var k: int = fit[tank_pick % fit.size()]
-				lines = ["Put in: %s" % Catalog.NAMES[k], count_line, "It swims here for good. New kinds earn xp."]
+				var f: Dictionary = fit[tank_pick % fit.size()]
+				lines = ["%s  ·  %s" % [Catalog.NAMES[f.id],Catalog.weight_text(f.kg)], count_line, "It swims here for good. New kinds earn xp."]
 				button = "Put it in"
 				if fit.size() > 1: button2 = "Another fish"
 		"folk":
@@ -1335,10 +1458,7 @@ func card_pressed(second := false) -> void:
 			var sale := sale_quote()
 			if sale.count == 0: return
 			money += sale.value
-			for i in sale.ids:
-				hold[i] = 0
-				scaled[i] = 0
-				fillets[i] = 0
+			for f in sale.ids: remove_catch(f)
 			card_item = ""
 			sound(CHIME, -12)
 			toast("Sold %d fish for %d coins" % [sale.count, sale.value])
@@ -1548,6 +1668,9 @@ func _input(event: InputEvent) -> void:
 			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_R:
+				var action := e_action()
+				if not action.is_empty() and action[1] in ["dock","light_dock","deck"]: leave_helm()
 			KEY_E:
 				if hud.panel == "": interact()
 			KEY_SHIFT:
@@ -1585,20 +1708,19 @@ func _input(event: InputEvent) -> void:
 		if phase == Phase.BITE: taps = true
 		elif phase == Phase.LANDED: taps = true
 		elif phase == Phase.SAIL and inside == "":
+			if depth > .55: return
 			if active_slot != Slot.ROD:
 				pick_slot(Slot.ROD)
 				return
 			var at: Variant = aim_at(event.position)
-			if at is Vector3 and Vector2(actor().position.x - at.x, actor().position.z - at.z).length() <= CAST_REACH and Map.castable(at.x, at.z) and clear_of_boat(at):
+			if at is Vector3 and Vector2(actor().position.x - at.x, actor().position.z - at.z).length() <= CAST_REACH and Map.castable(at.x, at.z) and clear_of_boat(at) and Map.clear_line(actor().position,at):
 				aim_point = at
 				aimed = true
 				taps = true
 			else:
-				var q: Variant = cast_spot()
-				if q != null:
-					taps = true
-				else:
-					toast("Move closer to the water", 2.0)
+				aimed = false
+				taps = false
+				toast("Aim at open water",1.3)
 	if event is InputEventMouseButton and event.pressed and inside == "" and hud.panel == "":
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP: camera_distance = maxf(.7, camera_distance - .08)
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN: camera_distance = minf(1.45, camera_distance + .08)
@@ -1619,6 +1741,7 @@ func pick_slot(slot: int) -> void:
 		4:
 			hud.panel = "" if hud.panel == "journal" else "journal"
 		Slot.ROD:
+			put_away()
 			# The rod slot toggles: tap it again to put the rod away and walk empty-handed.
 			active_slot = Slot.NONE if active_slot == Slot.ROD else Slot.ROD
 			hud.panel = ""
@@ -1630,6 +1753,38 @@ func movement() -> Vector2:
 	var axis := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
 	axis += Vector2(int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A)), int(Input.is_key_pressed(KEY_S)) - int(Input.is_key_pressed(KEY_W)))
 	return axis.limit_length().rotated(0.0 if inside != "" else -view_yaw)
+
+func deck_walk(dt: float) -> void:
+	var axis := movement() if phase == Phase.SAIL else Vector2.ZERO
+	var before := deck_pos
+	var local := axis.rotated(boat.rotation.y)
+	deck_pos += local*dt*1.32
+	# Keep clear of the transom, cooler, Puffin rigging and Kittiwake cabin.
+	deck_pos.x = clampf(deck_pos.x,-1.42,[1.26,.39,1.21][boat_kind])
+	var width := lerpf(.47,.27,smoothstep(.55,1.3,deck_pos.x))
+	deck_pos.y = clampf(deck_pos.y,-width,width)
+	if deck_pos.x < -.38 and deck_pos.y < .09:
+		if before.x >= -.38: deck_pos.x = -.38
+		else: deck_pos.y = .09
+	strolling = before.distance_to(deck_pos) > .001
+	running = false
+	if axis.length() > .05:
+		walker.rotation.y = lerp_angle(walker.rotation.y, atan2(axis.x,axis.y),1.-exp(-dt*13.))
+	var seat := minf(absf(deck_pos.x-.12),minf(absf(deck_pos.x+1.34),absf(deck_pos.x-1.20)))
+	var height := lerpf(.65,.24,smoothstep(.21,.43,seat))
+	walker.position = boat.to_global(Vector3(deck_pos.x,height,deck_pos.y))
+
+func update_depth(dt: float) -> void:
+	var p := walker.position
+	depth = 0.
+	if walking and inside == "" and not airborne and not Map.on_bridge(p.x,p.z):
+		var level := Map.fresh_level(p.x,p.z)
+		depth = maxf(0.,level-p.y)
+	if carrying() and (depth > .55 or sleep_time > 0 or through_door or launching): put_away()
+	swim = move_toward(swim,smoothstep(.54,.85,depth),dt*5.)
+	stroke = fmod(stroke+dt*(5.9 if strolling else 2.3),TAU)
+	gait.set_shader_parameter("swim_blend",swim)
+	gait.set_shader_parameter("stroke",stroke)
 
 func navigate(dt: float) -> void:
 	var axis := movement()
@@ -1654,6 +1809,9 @@ func walk(dt: float) -> void:
 	if inside != "": axis = axis.rotated(-atan2(2.6, 9.3) if downstairs else -atan2(2.1, 6.60))
 	running = sprint_on and inside == ""
 	var pace := lerpf(WALK_SPEED, RUN_SPEED, run_amount) if not airborne else (RUN_SPEED if running else WALK_SPEED)
+	if depth > .03:
+		pace = lerpf(pace,1.62 if running else 1.12,smoothstep(0.,.46,depth))
+		running = false
 	var step := axis * dt * pace
 	if inside != "":
 		for delta in [Vector3(step.x, 0, 0), Vector3(0, 0, step.y)]:
@@ -1695,7 +1853,7 @@ func stride(delta: Vector3) -> bool:
 	return true
 
 func can_jump() -> bool:
-	return walking and inside == "" and not airborne and phase == Phase.SAIL and not through_door and not cleaning.active and sleep_time <= 0 and hud.panel == "" and card_item == ""
+	return walking and depth < .55 and inside == "" and not airborne and phase == Phase.SAIL and not through_door and not cleaning.active and sleep_time <= 0 and hud.panel == "" and card_item == ""
 
 func jump() -> void:
 	airborne = true
@@ -1727,7 +1885,9 @@ func animate_gait(dt: float) -> void:
 	var feet := Vector2(walker.position.x, walker.position.z)
 	var moved := feet.distance_to(last_feet)
 	last_feet = feet
-	if moved > 1.5 or not walking: moved = 0.0
+	if moved > 1.5 or not (walking or on_deck): moved = 0.0
+	if depth > .03 and not water_motion.wet: sound(SPLASH,-17)
+	water_motion.trail(walker.position+Vector3.UP*depth,walker.basis.z.normalized(),moved,depth>.55,depth)
 	var going := strolling and moved > .0004 and not airborne
 	walk_amount = move_toward(walk_amount, 1.0 if going else 0.0, dt * (8.0 if going else 5.0))
 	run_amount = move_toward(run_amount, 1.0 if running and going else 0.0, dt * 4.0)
@@ -1735,7 +1895,7 @@ func animate_gait(dt: float) -> void:
 	air_pose = move_toward(air_pose, 1.0 if airborne and jump_h > .05 else 0.0, dt * 9.0)
 	land_crouch = move_toward(land_crouch, 0.0, dt * 6.0)
 	var crouch := sin(PI * land_crouch) * .8 if land_crouch > 0 else 0.0
-	var free := walking and (inside != "" or not rod.visible)
+	var free := (walking or on_deck) and (inside != "" or not rod.visible) and not carrying()
 	arms_free = move_toward(arms_free, 1.0 if free else 0.0, dt * 6.0)
 	gait.set_shader_parameter("arms_free", arms_free)
 	gait.set_shader_parameter("walk_phase", walk_phase)
@@ -1743,7 +1903,7 @@ func animate_gait(dt: float) -> void:
 	gait.set_shader_parameter("run_amount", run_amount)
 	gait.set_shader_parameter("jump_air", air_pose)
 	gait.set_shader_parameter("crouch", crouch)
-	walker.get_child(0).position.y = step_lift + gait_drop(walk_phase, walk_amount, run_amount) * (1.0 - air_pose) + crouch_drop(crouch) + run_bounce(walk_phase, walk_amount * run_amount) * (1.0 - air_pose)
+	walker.get_child(0).position.y = .044 * swim * sin(stroke) + step_lift + gait_drop(walk_phase, walk_amount, run_amount) * (1.0 - air_pose) + crouch_drop(crouch) + run_bounce(walk_phase, walk_amount * run_amount) * (1.0 - air_pose)
 
 static func gait_angles(p: float, run := 0.0) -> Vector2:
 	var a := p - .1 - roundf(p - .1)
@@ -1780,11 +1940,11 @@ func cast_spot() -> Variant:
 		aimed = false
 		return aim_point
 	var base := actor().position
-	var yaw := walker.rotation.y - PI / 2 if walking else boat.rotation.y
+	var yaw := walker.rotation.y - PI / 2 if walking or on_deck else boat.rotation.y
 	for angle in [0, .5, -.5, 1.1, -1.1, 1.7, -1.7, PI, 2.4, -2.4]:
 		for distance in [6.0, 8.0, 4.0, 2.8]:
 			var spot := Vector3(base.x + cos(yaw + angle) * distance, .02, base.z - sin(yaw + angle) * distance)
-			if Map.castable(spot.x, spot.z) and clear_of_boat(spot): return spot
+			if Map.castable(spot.x, spot.z) and clear_of_boat(spot) and Map.clear_line(base,spot): return spot
 	return null
 
 # Where a click lands: the first water or ground along the ray from the camera (the creek and the pond sit high
@@ -1795,7 +1955,9 @@ func aim_at(screen: Vector2) -> Variant:
 	var t := 0.0
 	while t < 90.0:
 		var p := from + dir * t
-		if p.y <= Map.surface(p.x, p.z): return Vector3(p.x, 0, p.z)
+		if p.y <= Map.surface(p.x, p.z):
+			if Map.deck_at(p.x,p.z) > -50 or Map.on_bridge(p.x,p.z): return null
+			return Vector3(p.x, 0, p.z)
 		t += .2 if t < 30.0 else .5
 	return null
 
@@ -1805,21 +1967,21 @@ func clear_of_boat(spot: Vector3) -> bool:
 	return not (local.x > -2.6 and local.x < bow + .45 and absf(local.z) < 1.45)
 
 func start_cast(point: Vector3) -> void:
+	if depth > .55 or not Map.castable(point.x,point.z) or not Map.clear_line(actor().position,point): return
 	phase = Phase.CAST
 	strolling = false
 	timer = .86
 	cast_from = actor().to_global(tip)
 	cast_at = Vector3(point.x, 0.02, point.z)
 	var kind := Map.waters(cast_at)
-	if kind == "creek": cast_at.y = Map.terrain(point.x, point.z) + .34
-	elif kind == "pond": cast_at.y = float(Map.pond[3]) + .02
+	if kind in ["creek","pond"]: cast_at.y = Map.surface(point.x,point.z) + .02
 	var night := day_minutes < 360 or day_minutes > 1140
 	target = Catalog.roll(Map.waters(cast_at), night, lure, colour, charm_luck())
 	target_size = Catalog.size_roll()
 	float_body.position = cast_from
 	float_body.show()
 	line_mesh.show()
-	if walking:
+	if walking or on_deck:
 		var v := Vector2(cast_at.x - walker.position.x, cast_at.z - walker.position.z)
 		walker.rotation.y = atan2(v.x, v.y)
 
@@ -1843,7 +2005,7 @@ func land_catch() -> void:
 	if release_catch:
 		toast("Cooler full  ·  The %s swam away." % Catalog.NAMES[target], 4.0)
 	else:
-		hold[target] += 1
+		add_catch({"id":target,"kg":kg,"star":favorites[target]},0)
 		if supper >= 0:
 			var index: int = SUPPERS[supper].find(target)
 			if index >= 0 and portions[index] == 0: portions[index] = 1
@@ -1862,6 +2024,7 @@ func land_catch() -> void:
 				break
 		land_at.y += .105
 	land_from = prize.global_position
+	water_motion.burst(land_from+Vector3.UP*.25,.87,10)
 	save_game()
 
 func finish(message: String) -> void:
@@ -1878,7 +2041,11 @@ func animate_landed(dt: float) -> void:
 	var t := clampf(land_time / .86, 0, 1)
 	if not walking and not release_catch:
 		land_at = boat.to_global(Vector3(-.61, .34, .23))
+	# Clear the pier vertically before swinging a catch across the planks.
 	var at := land_from.lerp(land_at,t) + Vector3.UP * (7.2*t*(1-t))
+	if not release_catch and walking and Map.deck_at(land_at.x,land_at.z) > -50:
+		at = land_from.lerp(land_at,smoothstep(.36,1.,t))
+		at.y = lerpf(land_from.y,land_at.y,smoothstep(0.,.42,t)) + 1.15*sin(PI*t)
 	prize.rotation.y += dt * (2.6 if t < 1 else .5)
 	if release_catch:
 		prize.position = at
@@ -1921,23 +2088,29 @@ func _physics_process(dt: float) -> void:
 	var tap := taps
 	taps = false
 	var holding := (Input.is_action_pressed("ui_select") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) and hud.panel == ""
-	boat.position.y = .045 * sin(clock * 1.8)
-	boat.rotation.z = .021 * sin(clock * 1.5)
-	boat.rotation.x = .032 * sin(clock * 1.9 + .3)
+	var old_boat := boat.position
+	var heading_before := boat.rotation.y
+	var bow := boat.global_basis.x
+	var swell_phase := boat.position.x*.85+boat.position.z*.76+clock*.95
+	boat.position.y = .028*sin(swell_phase)+.018*sin(boat.position.z*1.18-clock*1.28)
+	boat.rotation.z = pitch + .021*cos(swell_phase)*(.85*bow.x+.76*bow.z)
+	boat.rotation.x = heel + .021*sin(clock*1.9+.3)
+	if on_deck: deck_walk(dt)
+	update_depth(dt)
 	angler.rotation.x = .025 * sin(clock * 1.9) - (.07 if phase == Phase.REEL else 0.0)
-	tip = Vector3(.85, 2.18, 1.52) if walking else Vector3(1.48, 1.85, .90)
+	tip = Vector3(.85, 2.18, 1.52) if walking or on_deck else Vector3(1.48, 1.85, .90)
 	var bend := .14
 	seated_paint.set_shader_parameter("cast_lift", 0)
 	gait.set_shader_parameter("cast_lift", 0)
 	if phase == Phase.CAST:
 		var wind := sin(PI * clampf((.86 - timer) / .39, 0, 1))
-		tip += Vector3(-.4 * wind, .94 * wind, -1.5 * wind) if walking else Vector3(-1.93 * wind, .94 * wind, -.38 * wind)
+		tip += Vector3(-.4 * wind, .94 * wind, -1.5 * wind) if walking or on_deck else Vector3(-1.93 * wind, .94 * wind, -.38 * wind)
 		seated_paint.set_shader_parameter("cast_lift", wind)
 		gait.set_shader_parameter("cast_lift", wind)
 	elif phase == Phase.REEL:
 		tip.y -= tension * .48
 		bend += tension * .29
-	var hand := Vector3(.05, 1.06, .36) if walking else Vector3(.04, .92, .26)
+	var hand := Vector3(.05, 1.06, .36) if walking or on_deck else Vector3(.04, .92, .26)
 	draw_rod(hand, Vector3(0, bend, 0))
 	animate_gait(dt)
 	animate_sleep(dt)
@@ -1949,8 +2122,8 @@ func _physics_process(dt: float) -> void:
 				walk(dt)
 				fly(dt)
 				ease_steps(dt)
-			elif not launching: navigate(dt)
-			if tap and free and active_slot == Slot.ROD and not airborne:
+			elif not launching and not on_deck: navigate(dt)
+			if tap and free and active_slot == Slot.ROD and not airborne and depth < .55:
 				var point: Variant = cast_spot()
 				if point != null: start_cast(point)
 				else: toast("Move closer to the water", 2.0)
@@ -1960,6 +2133,7 @@ func _physics_process(dt: float) -> void:
 			float_body.position = cast_from.lerp(cast_at, t) + Vector3.UP * sin(t * PI) * 2.05
 			if timer <= 0:
 				phase = Phase.WAIT
+				water_motion.burst(cast_at,1.,14)
 				sound(SPLASH, -6)
 				timer = randf_range(1.4, 3.2)
 		Phase.WAIT:
@@ -1967,6 +2141,7 @@ func _physics_process(dt: float) -> void:
 			if movement().length() > .3: finish("Reeled in")
 			elif timer <= 0:
 				phase = Phase.BITE
+				water_motion.burst(cast_at,.57,5)
 				sound(NIBBLE, -9)
 				timer = 3.5
 		Phase.BITE:
@@ -1989,11 +2164,18 @@ func _physics_process(dt: float) -> void:
 				sound(CLICK, -20)
 				next_tick = clock + .32
 			hud.queue_redraw()
-			var landing := actor().to_global(Vector3(.4, .12, 1.6) if walking else Vector3(.4, .12, 1.3))
-			landing = landing.lerp(cast_at, .28)
-			landing.y = cast_at.y
+			# Keep a clear patch of water for the final lift. Stop short of
+			# pilings and banks, even when the fish darts sideways.
+			var landing := cast_at
+			for step in range(1,17):
+				var q := cast_at.lerp(actor().position,step*.05)
+				if not Map.castable(q.x,q.z) or not clear_of_boat(q): break
+				landing = q
 			var sway := Vector3(cos(reel.fish_angle) * .72, 0, sin(reel.fish_angle) * .38)
-			float_body.position = cast_at.lerp(landing, reel.progress) + sway * (1. - reel.progress)
+			var center := cast_at.lerp(landing,reel.progress)
+			var dart := center + sway * (1.-reel.progress)
+			float_body.position = dart if Map.castable(dart.x,dart.z) and clear_of_boat(dart) and Map.clear_line(actor().position,dart) else center
+			float_body.position.y = Map.surface(float_body.position.x,float_body.position.z)+.02
 			prize.position = float_body.position + Vector3(0, -.25, 0)
 			prize.rotation.y = lerp_angle(prize.rotation.y, PI + sin(reel.fish_angle) * .66, 1. - exp(-dt * 4.))
 			if reel.escaped(): finish("The fish slipped the hook")
@@ -2001,24 +2183,37 @@ func _physics_process(dt: float) -> void:
 		Phase.LANDED:
 			animate_landed(dt)
 	if phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL]:
-		draw_cord(line_mesh, actor().to_global(tip), float_body.position + Vector3.UP * .17, Vector3.DOWN * (.03 if phase == Phase.REEL else .24), .010)
+		var slack := Vector3.DOWN * (.03 if phase == Phase.REEL else .24)
+		if walking and Map.deck_at(walker.position.x,walker.position.z) > -50:
+			slack = Vector3.UP*.42
+		draw_cord(line_mesh, actor().to_global(tip), float_body.position + Vector3.UP * .17, slack, .010)
 	elif phase == Phase.SAIL and inside == "" and rod.visible:
 		line_mesh.show()
 		draw_cord(line_mesh, actor().to_global(tip), actor().to_global(tip + Vector3(.02, -.46, .02)), Vector3.RIGHT * .018, .009)
 	sync_hands()
+	var travel := Vector2(boat.position.x-old_boat.x,boat.position.z-old_boat.z).length()
+	var underway := travel > .001 and travel < .5 and not launching
+	var rush := minf(1.,travel/(dt*5.)) if underway else 0.
+	var turn := wrapf(boat.rotation.y-heading_before,-PI,PI)/dt
+	heel = lerpf(heel,clampf(turn*.022*rush,-.11,.11),1.-exp(-dt*5.))
+	pitch = lerpf(pitch,.044*rush + .055*(rush-stern_speed),1.-exp(-dt*4.))
+	stern_speed = lerpf(stern_speed,rush,1.-exp(-dt*3.))
+	if underway: water_motion.wake(boat,travel,rush)
+	water_motion.advance(dt,world.tide)
 	world.tide.set_shader_parameter("boat_xz", Vector2(boat.position.x, boat.position.z))
 	world.tide.set_shader_parameter("heading", Vector2(cos(boat.rotation.y), -sin(boat.rotation.y)))
-	world.tide.set_shader_parameter("speed", speed)
-	world.tide.set_shader_parameter("float_active", float(float_body.visible))
+	world.tide.set_shader_parameter("speed", stern_speed)
+	world.tide.set_shader_parameter("float_active", float(phase in [Phase.WAIT,Phase.BITE,Phase.REEL]))
 	world.tide.set_shader_parameter("float_xz", Vector2(float_body.position.x, float_body.position.z))
 	update_camera(dt)
 
-# The rod shows while it's your slot or while you fish; the cooler is carried in front when it's your slot.
+# Swimming and showing a catch both need free hands.
 func sync_hands() -> void:
 	var fishing := phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL, Phase.LANDED]
 	var rod_out := inside == "" and not through_door and sleep_time <= 0 and not launching and (fishing or (active_slot == Slot.ROD and phase == Phase.SAIL))
+	rod_out = rod_out and depth < .55 and not carrying()
 	rod.visible = rod_out
-	walker.visible = walking and not launching
+	walker.visible = (walking or on_deck) and not launching
 	if not rod_out: line_mesh.hide()
 	carried_cooler.visible = false
 	boat_cooler.visible = not walking
@@ -2044,7 +2239,7 @@ func update_world(dt: float) -> void:
 			hud.queue_redraw()
 	day_minutes = fmod(day_minutes + dt * 2.4, 1440.0)
 	autosave += dt
-	if autosave >= 10:
+	if autosave >= 10 and not cleaning.active:
 		save_game()
 		autosave = 0
 	ui_tick -= dt
@@ -2068,6 +2263,6 @@ func refresh_hud() -> void:
 	hud.card = card_text()
 	update_favour_marks()
 	hud.player_pos = Vector2(actor().position.x, actor().position.z) if inside == "" else Vector2(Map.spot(inside + "_door").x, Map.spot(inside + "_door").z)
-	hud.player_heading = (walker.rotation.y if walking else boat.rotation.y + PI / 2)
+	hud.player_heading = (walker.rotation.y if walking or on_deck else boat.rotation.y + PI / 2)
 	hud.where = "" if inside != "" else ""
 	hud.queue_redraw()

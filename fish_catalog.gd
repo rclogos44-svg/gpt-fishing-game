@@ -165,7 +165,22 @@ static func size_roll() -> float:
 	if randf() < .12: f = randf_range(1.2, 1.55)
 	return f
 
+static func preferred_lure(id: int) -> String:
+	var best := 0.
+	var names := PackedStringArray()
+	for j in LIKES.size():
+		var score := float(LIKES[j].get(id,.3))
+		if score > best:
+			names.clear()
+			best = score
+		if score == best: names.append(LURES[j])
+	return " / ".join(names)
+
+static func catch_size(id: int, kg: float) -> float:
+	return SIZE[id] * (pow(kg/KG[id],1./3.) if kg > 0 else 1.)
+
 static func weight_text(kg: float) -> String:
+	if kg <= 0: return "—"
 	if kg < 1.0: return "%d g" % roundi(kg * 1000)
 	if kg < 20.0: return "%.1f kg" % kg
 	return "%d kg" % roundi(kg)

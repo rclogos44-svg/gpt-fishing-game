@@ -90,7 +90,7 @@ func run() -> void:
 	await key(KEY_ENTER)
 	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
-	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse", "coolers", "cavern"]:
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse", "coolers", "cavern", "waterplay", "catch_slots"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
 	# Let the mixer release active streams before shutting the test tree down.
@@ -291,8 +291,11 @@ func fishing() -> void:
 	var c: PackedVector2Array = game.Map.creek
 	check(Vector2(pond[0], pond[1]).distance_to(c[0]) < float(pond[2]) + .5, "the creek should start at the pond")
 	var downhill := true
-	for k in range(1, c.size()):
-		if game.Map.terrain(c[k].x, c[k].y) > game.Map.terrain(c[k - 1].x, c[k - 1].y) + .05: downhill = false
+	# A swimming hole dips below the stream. Check every water section, not the bed.
+	var sections: PackedVector3Array = game.Map.sections
+	for k in range(1, sections.size()):
+		if sections[k].y > sections[k-1].y: downhill = false
+	check(sections.size()>60 and sections[-1].y<0. and is_equal_approx(sections[0].y,pond[3]),"water ribbon joins pond to sea")
 	check(downhill and game.Map.terrain(c[c.size() - 1].x, c[c.size() - 1].y) < 0, "the creek should run downhill all the way to the sea")
 	# The footbridge: walk across it and stay on the deck, above the water.
 	var b: Array = game.Map.bridges[0]
@@ -644,7 +647,7 @@ func bench() -> void:
 	check(game.cleaning.active, "the bench should open")
 	await frames(20)
 	await shot("bench")
-	game.hold[3] -= 1
+	game.cleaning.board_fish = game.pull_fish(3,0)
 	game.cleaning.lay(3, false)
 	game.cleaning.stage = game.cleaning.Stage.SCALE
 	await frames(10)
@@ -826,8 +829,12 @@ func favorites() -> void:
 	game.fillets[12] = 1
 	await key(KEY_B)
 	await click(find_hit("more_fish").get_center())
+	await click(find_hit("mark:12").get_center())
+	check(game.catches[12].star and game.sale_quote().kept == 1, "star just one catch on the second page")
+	await key(KEY_J)
+	await click(find_hit("fish:12").get_center())
 	await click(find_hit("star:12").get_center())
-	check(game.favorites[12], "star a stack on the second page")
+	check(game.favorites[12], "journal protects all catches of a species")
 	await shot("favorite_fish")
 	await key(KEY_ESCAPE)
 	game.favorites[12] = false
@@ -984,7 +991,8 @@ func coolers() -> void:
 	check(game.cooler_full() and game.cooler_load() == 64, "ice chest fills at 64")
 	game.hud.cooler_page = 0
 	await key(KEY_B)
-	for i in 3:
+	check(game.hud.cooler_pages == 6,"64 catches and 8 dishes take six pages")
+	for i in 5:
 		await click(find_hit("more_fish").get_center())
 		check(game.hud.cooler_page == i+1, "reach backpack page %d" % (i+2))
 	await shot("cooler_last_page")
@@ -1016,7 +1024,13 @@ func cavern() -> void:
 		game.frame = game.boat.position
 		game.speed = 0
 		await wait(.4)
-		if boat_id == 1: await shot("cave_approach")
+		if boat_id == 1:
+			await shot("cave_approach")
+			game.day_minutes = 60
+			await wait(.4)
+			await shot("cave_night")
+			check(game.world.cavern_paint.get_shader_parameter("daylight")==game.world.island_paint.get_shader_parameter("daylight"),"cave follows cliff lighting")
+			game.day_minutes = 630
 		Input.action_press("ui_up")
 		var clear := true
 		var limit := 290
@@ -1075,3 +1089,119 @@ func cavern() -> void:
 	game.view_yaw = yaw+PI
 	await hold_key("ui_up",7.6)
 	check((game.boat.position-mouth).dot(inward)<-4., "sail back out to sea")
+
+func waterplay() -> void:
+	game.finish("")
+	game.day_minutes = 660
+	game.hud.panel = ""
+	game.card_item = ""
+	game.sprint_on = false
+	game.camera_distance = .79
+	game.active_slot = game.Slot.ROD
+	await place(Vector3(-50,0,28),PI)
+	check(game.walker.position.y > 0., "lower bridge approach is clear")
+	await shot("bridge_clear")
+	await place(Vector3(-12,0,-33),PI*.5)
+	await hold_key("ui_right",1.1)
+	check(game.depth > .08 and game.depth < .75,"pond shallows %.2f" % game.depth)
+	await shot("wading")
+	await hold_key("ui_right",2.8)
+	check(game.swim > .85 and not game.rod.visible and not game.can_jump(),"swimming in pond %.2f" % game.depth)
+	await shot("pond_swimming")
+	await hold_key("ui_left",4.5)
+	check(game.depth == 0 and game.rod.visible,"walk back onto pond bank")
+	await place(Vector3(-25,0,11),0)
+	await wait(.38)
+	check(game.swim>.85,"creek pool has swimming depth %.2f" % game.depth)
+	await shot("creek_swimming")
+	for i in 11:
+		var point := Vector3(-23.,0,9.5).lerp(Vector3(-27.,0,12.),i/10.)
+		var y: float = game.Map.ground(point.x,point.z)
+		check(y > 0 and game.Map.waters(point)=="creek","continuous swimming hole even below sea level")
+	await place(Vector3(-16,0,5),0)
+	check(game.depth > .02 and game.depth < .55,"shallow creek supports wading %.2f" % game.depth)
+	check(not game.Map.clear_line(Vector3(-5,0,56),Vector3(4,0,56)),"cannot cast across jetty")
+	check(not game.Map.clear_line(Vector3(83,0,79),Vector3(85,0,72)),"cannot cast across lighthouse pier")
+	check(game.Map.clear_line(Vector3(-1,1.8,56),Vector3(-6,0,56)),"cast off edge")
+	await place(Vector3(-1,0,57),0)
+	await click(screen(Vector3(-1,1.8,59)))
+	check(game.phase == game.Phase.SAIL,"clicking planks must not redirect cast")
+	game.set_walking(false,game.walker.position)
+	game.boat.position = game.Map.spot("boat_berth")
+	await key(KEY_R)
+	check(game.on_deck,"leave helm next to dock")
+	await key(KEY_E)
+	check(game.e_action()[1]=="dock","dock is available after returning to helm")
+	for id in 3:
+		game.set_boat(id)
+		game.boat.position = Vector3(8,0,74)
+		game.boat.rotation.y = 0
+		game.frame = game.boat.position
+		game.view_yaw = 0
+		game.speed = .8
+		await key(KEY_E)
+		check(game.on_deck and not game.angler.visible and game.speed == 0,"leave helm %d" % id)
+		await hold_key("ui_right",1.6)
+		check(game.deck_pos.x > .3 and game.deck_pos.x < 1.4 and absf(game.boat.position.x-8)<.2,"walk forward, stop inside rail %d" % id)
+		await shot("deck%d" % id)
+		await hold_key("ui_left",1.4)
+		await hold_key("ui_up",.7)
+		check(game.deck_pos.y >= .085,"cooler stays clear %d" % id)
+		await key(KEY_SPACE)
+		check(game.phase == game.Phase.CAST and game.rod.get_parent()==game.walker,"cast on deck")
+		await wait(.88)
+		check(game.phase == game.Phase.WAIT,"deck cast reaches water")
+		if id==0: await shot("splash")
+		game.finish("")
+		await key(KEY_E)
+		check(not game.on_deck and game.angler.visible and game.rod.get_parent()==game.boat,"return to helm")
+		await hold_key("ui_up",.65)
+		check(game.boat.position.z < 73.5,"drive again")
+		if id==2: await shot("boat_wake")
+
+func catch_slots() -> void:
+	game.finish("")
+	game.hud.panel = ""
+	game.card_item = ""
+	game.day_minutes = 600
+	game.hold.fill(0)
+	game.scaled.fill(0)
+	game.fillets.fill(0)
+	game.favorites.fill(false)
+	game.catches.clear()
+	await place(game.Map.spot("jetty_board"),0)
+	for kg in [.42,2.47]:
+		game.add_catch({"id":3,"kg":kg,"star":false},0)
+	game.save_game()
+	game.load_game()
+	check(game.catches.size()==2 and is_equal_approx(game.catches[1].kg,2.47),"individual weights restored")
+	game.hud.cooler_page = 0
+	await key(KEY_B)
+	await shot("two_fish")
+	await click(find_hit("hold:0").get_center())
+	check(game.carrying(),"select fish from bag")
+	if not game.carrying(): return
+	var small: float=game.hand_model.scale.x
+	await key(KEY_B)
+	await click(find_hit("hold:1").get_center())
+	check(game.hand_model.scale.x > small and game.cooler_load()==2,"larger fish in hand with reserved slot")
+	await wait(.6)
+	await shot("held_fish")
+	await key(KEY_1)
+	check(not game.carrying() and game.rod.visible,"put fish away")
+	game.star_catch(1)
+	check(game.sale_quote().kept == 1 and game.sale_quote().count == 1,"protect only one duplicate")
+	game.built["basement"] = true
+	game.tank_fish.clear()
+	game.tank_weights.clear()
+	for i in 2: game.put_in_tank(game.tank_ready()[0])
+	game.save_game()
+	game.load_game()
+	check(game.cabin.swimmers.size()==2 and game.cabin.swimmers[1].scale.x>game.cabin.swimmers[0].scale.x,"weight changes aquarium size after reload")
+	check(game.Catalog.preferred_lure(27)=="Pearl spoon","journal uses lure affinity")
+	game.add_catch({"id":3,"kg":1.4,"star":true},0)
+	var fish: Dictionary = game.pull_fish(3,0)
+	game.add_catch(fish,1)
+	game.save_game()
+	game.load_game()
+	check(game.catches[0].form==1 and game.catches[0].star and is_equal_approx(game.catches[0].kg,1.4),"cleaning preserves catch identity")

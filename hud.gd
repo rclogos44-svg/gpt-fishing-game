@@ -267,7 +267,7 @@ func draw_hotbar() -> void:
 				var full: bool = load >= game.cooler_capacity()
 				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "%d/%d" % [load, game.cooler_capacity()], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, GOLD if full else PAPER)
 	# What the rod has on it, just above the hotbar.
-	if active_slot == 1 and panel == "" and card.is_empty() and not reel.active:
+	if active_slot == 1 and game.depth < .55 and panel == "" and card.is_empty() and not reel.active:
 		var label := "%s  ·  %s" % [Catalog.LURES[game.lure], Catalog.COLOURS[game.colour]]
 		if not touch_mode: label = "B  " + label
 		var w := sans.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 22
@@ -275,6 +275,10 @@ func draw_hotbar() -> void:
 		box(Rect2(tip, Vector2(w, 22)), NAVY, 6)
 		draw_string(sans, tip + Vector2(0, 16), label, HORIZONTAL_ALIGNMENT_CENTER, w, 13, PAPER)
 	if e_label != "" and not touch_mode:
+		if e_label == "Dock":
+			var first := slot_rect(0)
+			keycap(Vector2(first.position.x-111,first.get_center().y),"R")
+			ink("Walk deck",Vector2(first.position.x-92,first.get_center().y+6),16,PAPER)
 		var last := slot_rect(2)
 		keycap(Vector2(last.end.x + 26, last.get_center().y), "E")
 		ink(e_label, Vector2(last.end.x + 46, last.get_center().y + 6), 16, PAPER)
@@ -445,13 +449,6 @@ func draw_map() -> void:
 	draw_circle(me, 3, PAPER)
 	ink("▲ You     Lantern Isle  ·  Dock at the south pier to meet Finn", origin + Vector2(24, h - 16), 14, INK)
 
-func fish_in_cooler() -> Array:
-	var out: Array = []
-	for i in Catalog.COUNT:
-		var n: int = game.hold[i] + game.scaled[i] + game.fillets[i]
-		if n > 0: out.append([i, n, game.hold[i], game.scaled[i], game.fillets[i]])
-	return out
-
 # A cooked fish: a warm tile, a plate, the fish browned with dark grill marks and a lemon slice.
 func cooked_tile(r: Rect2, kind: int, n: int) -> void:
 	box(r, Color("#f0c98a"), 7)
@@ -488,38 +485,41 @@ func draw_backpack() -> void:
 	ink("Level %d   ·   %d%s xp" % [game.level(), game.xp, (" / %d" % goal) if goal > 0 else ""], origin + Vector2(190, 40), 15, MUTED)
 	# Left: the cooler's fish.
 	ink("Cooler  %d / %d" % [load, game.cooler_capacity()], origin + Vector2(24, 84), 18, INK)
-	var fish := fish_in_cooler()
+	game.sync_catches()
+	var fish: Array = game.catches
 	if fish.is_empty() and game.dishes.is_empty():
 		ink("Empty. Catch something!", origin + Vector2(24, 116), 15, MUTED)
 	# Cooked fish sit in the bag beside the raw ones: browned, with grill marks, on a plate.
 	var cooked := {}
 	for d in game.dishes: cooked[d] = cooked.get(d, 0) + 1
 	var tiles: Array = []
-	for f in fish: tiles.append(["raw", f])
+	for i in fish.size(): tiles.append(["raw", [fish[i].id,i]])
 	for d in cooked: tiles.append(["dish", [d, cooked[d]]])
 	cooler_pages = maxi(1, ceili(tiles.size()/12.))
 	cooler_page = mini(cooler_page,cooler_pages-1)
 	if cooler_pages > 1:
 		button(Rect2(origin+Vector2(205,60),Vector2(120,32)), "Page %d / %d  ›" % [cooler_page+1,cooler_pages], "more_fish")
 	elif not fish.is_empty():
-		ink("Tap fish to star",origin+Vector2(209,83),14,MUTED)
+		ink("Tap fish to hold",origin+Vector2(209,83),14,MUTED)
 	var shown_tiles := mini(tiles.size()-cooler_page*12, 12)
 	for k in shown_tiles:
 		var r := Rect2(origin + Vector2(20 + (k % 4) * 78, 98 + (k / 4) * 74), Vector2(74, 70))
 		var t: Array = tiles[cooler_page*12+k]
 		var f: Array = t[1]
 		if t[0] == "raw":
-			var marked: bool = game.favorites[f[0]]
-			if marked: box(r.grow(1),INK,8)
+			var record: Dictionary = fish[f[1]]
+			var marked: bool = record.star or game.favorites[f[0]]
+			if is_same(record,game.in_hand): box(r.grow(2),INK,8)
 			box(r, Color("#f3d49a") if marked else Color("#e9dcbb"), 7)
-			hits.append([r,"star:%d" % f[0]])
-			draw_texture_rect(portraits[f[0]], Rect2(r.position + Vector2(5, 6), Vector2(64, 32)), false)
-			draw_string(sans, r.position + Vector2(0, 52), NAMES[f[0]].split(" ")[-1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, INK)
+			hits.append([Rect2(r.position+Vector2(46,0),Vector2(28,29)),"mark:%d" % f[1]])
+			if record.form != 2: hits.append([r,"hold:%d" % f[1]])
+			draw_texture_rect(portraits[f[0]], Rect2(r.position + Vector2(4, 6), Vector2(60, 30)), false)
+			var label: String = NAMES[f[0]].split(" ")[-1]
+			if record.form == 1: label += " • S"
+			if record.form == 2: label += " fillet"
+			draw_string(sans, r.position+Vector2(0,49),label,HORIZONTAL_ALIGNMENT_CENTER,r.size.x,11,INK)
 			star(r.position+Vector2(61,12),marked)
-			var sub := "×%d" % f[1]
-			if f[4] > 0: sub += "  fillet"
-			elif f[3] > 0: sub += "  scaled"
-			draw_string(sans, r.position + Vector2(0, 66), sub, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, MUTED)
+			draw_string(sans, r.position+Vector2(0,65),Catalog.weight_text(record.kg),HORIZONTAL_ALIGNMENT_CENTER,r.size.x,13,INK)
 		else:
 			cooked_tile(r, f[0], f[1])
 	var y := 98.0 + maxf(1.0, ceilf(shown_tiles / 4.0)) * 74.0 + 14.0
@@ -644,9 +644,10 @@ func draw_journal() -> void:
 	if known or game.favorites[selected]:
 		var marked: bool = game.favorites[selected]
 		var fav := Rect2(right+Vector2(0,330),Vector2(280,38))
-		button(fav, "Unfavorite  ·  Allow sale" if marked else "Favorite  ·  Prevent sale", "star:%d" % selected)
+		button(fav, "Unstar species" if marked else "Star species", "star:%d" % selected)
 		star(fav.position+Vector2(24,19),marked)
-	wrap_text(Catalog.HINTS[selected], right + Vector2(4, 284), 272, 14)
+	ink("Prefers  ·  " + Catalog.preferred_lure(selected), right + Vector2(4, 275), 14, INK)
+	wrap_text(Catalog.HINTS[selected], right + Vector2(4, 296), 272, 13)
 
 func split_rows(text: String, width: float, px: int) -> Array:
 	var rows: Array = []
@@ -680,6 +681,8 @@ func click(pos: Vector2) -> bool:
 		if what == "close": panel = ""
 		elif what == "journal": panel = "journal"
 		elif what == "more_fish": cooler_page = (cooler_page + 1) % cooler_pages
+		elif what.begins_with("hold:"): game.show_catch(int(what.substr(5)))
+		elif what.begins_with("mark:"): game.star_catch(int(what.substr(5)))
 		elif what.begins_with("star:"): game.toggle_favorite(int(what.substr(5)))
 		elif what == "music":
 			game.music_on = not game.music_on

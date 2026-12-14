@@ -319,14 +319,26 @@ def raw_height(x, z):
 heights = [[raw_height(X0 + i * CELL, Z0 + j * CELL) for i in range(NX)] for j in range(NZ)]
 
 
-def H(x, z):
+# Keep the original stream gradient as the water line. Scour a deeper
+# swimming hole in the bend below the woods without lowering the surface.
+stream_grade = [row[:] for row in heights]
+stream_sections = []
+for j in range(NZ):
+    for i in range(NX):
+        x, z = X0 + i * CELL, Z0 + j * CELL
+        if -33 < x < -18 and 4 < z < 18:
+            distance, _ = line_dist(x, z, CREEK)
+            heights[j][i] -= 1.18 * (1 - ss(.5, 2.3, distance)) * (1 - ss(2, 6, hypot(x + 25, z - 11)))
+
+
+def H(x, z, grid=heights):
     """The ground's height at (x, z): the same two triangles per cell as the model (split corner to corner)."""
     fi = (x - X0) / CELL
     fj = (z - Z0) / CELL
     i = max(0, min(NX - 2, int(floor(fi))))
     j = max(0, min(NZ - 2, int(floor(fj))))
     u, v = fi - i, fj - j
-    h00, h10, h01, h11 = heights[j][i], heights[j][i + 1], heights[j + 1][i], heights[j + 1][i + 1]
+    h00, h10, h01, h11 = grid[j][i], grid[j][i + 1], grid[j + 1][i], grid[j + 1][i + 1]
     if u >= v:
         return h00 + (h10 - h00) * u + (h11 - h10) * v
     return h00 + (h11 - h01) * u + (h01 - h00) * v
@@ -1364,7 +1376,11 @@ def boat_shop():
 def village_greenery():
     # Low stone walls and planting round the village's back edge, a few people-sized trees in the yard.
     for x, z in ((-50, 28), (-36, 24), (-15, 26), (0, 25), (14, 26), (28, 24), (46, 26), (-56, 34), (62, 32)):
-        bush(x, z, rng.uniform(.8, 1.2), rng.choice([None, 'f2efe6', 'd23a4a', 'b44a8a']))
+        args = (x, z, rng.uniform(.8, 1.2), rng.choice([None, 'f2efe6', 'd23a4a', 'b44a8a']))
+        if (x, z) == (-50, 28):  # South bridge landing: leave the path clear.
+            unseen(bush, *args)
+            continue
+        bush(*args)
         solid(x, z, .8, .8, True, VILLAGE_Y + .8)
     for x, z in ((-48, 24), (-30, 22), (20, 21), (54, 22), (-6, 21)):
         broadleaf(x, z, rng.uniform(4.2, 5.6))
@@ -1499,7 +1515,7 @@ def creek():
     level = 99.0
     rows = []
     for x, z, dx, dz, where in samples:
-        bed = H(x, z)
+        bed = H(x, z, stream_grade)
         if bed < -.2:
             break
         level = min(level, lerp(POND_LEVEL, bed + .32, ss(0, 2.4, where)))
@@ -1519,6 +1535,8 @@ def creek():
         fresh.polygon([a[0],a[1],b[1],b[0]], '68aaae', (0,1,0))
         rows.append(b)
     rng.setstate(state)
+    for left, right in rows:
+        stream_sections.append([round((left[0]+right[0])/2, 3), round((left[2]+right[2])/2, 3), round(left[1], 3)])
     for k in range(40):
         i = rng.randrange(len(samples) - 4)
         x, z, dx, dz, where = samples[i]
@@ -1911,12 +1929,27 @@ def sea_cave():
         rock.stack(x,y,z,[(0,1.35,1.35),(h*.77,1.23,1.12),(h,.88,.78)],
                    ['334257','4d6471','61747b'],7,.1,a)
         if i%3==1:
-            for j in range(6):
-                length=dice.uniform(.25,1.32)
-                r=length*.2
-                rock.stack(x+dice.uniform(-.5,.5),y+h-.12,z+dice.uniform(-.4,.4),
-                           [(0,r,r),(length*.74,r,r),(length,.01,.01)],
-                           ['388893','5fd4cc','c5f4d3'] if i%2 else ['966b54','ffb361','ffe7a1'],5,.07,j)
+            # Hexagonal prisms with separate root, clear shaft and pyramidal termination.
+            palette = (['236079','388eb0','43c7cb','75edda','c9fff1','edfff9'] if i%2 else
+                       ['84435e','bf6054','f79853','ffbd65','ffe2a2','fff6d9'])
+            for j in range(7):
+                angle = a + j * 2.4
+                spread = .0 if j == 0 else .34 + .13*(j%2)
+                length = 1.66 if j == 0 else dice.uniform(.59,1.29)
+                r = length*.157
+                lean = spread*length*1.03
+                def crystal(f, side, width):
+                    theta = angle + pi*side/3
+                    return (x+(spread+lean*f)*cos(angle)+r*width*cos(theta), y+h-.1+length*f,
+                            z+(spread+lean*f)*sin(angle)+r*width*sin(theta))
+                tip=crystal(1,0,0)
+                for side in range(6):
+                    normal=(cos(angle+pi*(side+.5)/3),.42,sin(angle+pi*(side+.5)/3))
+                    tone=[1,2,4,2,1,3][side]
+                    for bottom,upper,base,width,col in [(0,.21,.82,1,tone-1),(.21,.74,1,.87,tone)]:
+                        rock.polygon([crystal(bottom,side,base),crystal(bottom,side+1,base),
+                                      crystal(upper,side+1,width),crystal(upper,side,width)],palette[col],normal)
+                    rock.polygon([crystal(.74,side,.87),crystal(.74,side+1,.87),tip],palette[min(tone+2,5)],normal)
         for j in range(4):
             p=point(u*12.06,dice.uniform(2.1,4.2),center+v*12.06)
             rock.egg((p[0]+dice.uniform(-.27,.27),p[1],p[2]),(.05,.056,.05),'85dcd1',5)
@@ -2027,6 +2060,7 @@ def export_map():
         'creek': [list(p) for p in CREEK],
         'pond': [POND[0], POND[1], POND[2], round(POND_LEVEL, 3)],
         'bridges': BRIDGE_DECKS,
+        'stream_sections': stream_sections,
         'cave': {'at': [round(CAVE_AT[0], 3), round(CAVE_AT[1], 3)], 'out': [round(CAVE_OUT[0], 4), round(CAVE_OUT[1], 4)], 'half': THROAT, 'center': POOL_CENTER, 'radius': POOL_RADIUS, 'entry': -3.6},
         'doors': {k: [round(v, 3) for v in p] for k, p in doors.items()},
         'spots': spots,

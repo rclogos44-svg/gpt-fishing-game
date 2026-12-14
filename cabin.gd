@@ -169,7 +169,7 @@ func show_builds(built: Dictionary) -> void:
 	floor_insert.visible=not built.has("basement")
 	for key in decor: decor[key].visible=built.has(key)
 
-func fill_tank(new_stage: int, kinds: Array, world: Node) -> void:
+func fill_tank(new_stage: int, kinds: Array, world: Node, weights: Array) -> void:
 	stage=new_stage
 	if tank_node: tank_node.queue_free()
 	tank_node=null
@@ -189,10 +189,11 @@ func fill_tank(new_stage: int, kinds: Array, world: Node) -> void:
 	water.position=Vector3((t[1]+t[2])*.5,(t[3]+t[4])*.5,(t[5]+t[6])*.5)
 	(glass.mesh as QuadMesh).size=Vector2(size.x,size.y)
 	glass.position=Vector3(water.position.x,water.position.y,t[6]+.01)
-	for k in kinds:
+	for i in kinds.size():
+		var k: int = kinds[i]
 		var fish: Node3D=world.painted(Catalog.MODELS[k],true)
 		cellar.add_child(fish)
-		var scale:float=Catalog.SIZE[k]*TANK_SCALE
+		var scale:float=Catalog.catch_size(k,weights[i])*TANK_SCALE
 		fish.scale=Vector3.ONE*scale
 		if k in Catalog.FLAT: fish.get_child(0).rotation.x=PI/2
 		var parts:=fish.find_children("*","MeshInstance3D",true,false)

@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,unshaded;
+uniform vec4 mouth;
 uniform bool cavern=false;
 uniform bool swimming = false;
 uniform bool walking = false;
@@ -17,6 +18,8 @@ varying vec3 world_pos;
 #include "res://assets/air.gdshaderinc"
 mat2 turn(float a){return mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));}
 uniform float run_amount=0.;
+uniform float swim_blend=0.;
+uniform float stroke=0.;
 uniform float arms_free=0.;
 uniform float jump_air=0.;
 uniform float crouch=0.;
@@ -109,6 +112,11 @@ void vertex(){
 			bend=mix(bend,1.16,climbing);
 			vec3 elbow2=shoulder+down_swung(side,.17,swing)*.277;
 			vec3 hand2=elbow2+down_swung(side,-.02,swing+bend)*.33;
+			// Reach forward, then sweep out and pull back together.
+			float reach=.5+.5*cos(stroke);
+			float sweep=.5+.5*sin(stroke);
+			elbow2=mix(elbow2,shoulder+normalize(vec3(side*(.15+.8*sweep),-.42,.10+reach))*.277,swim_blend);
+			hand2=mix(hand2,elbow2+normalize(vec3(-side*(1.-sweep),-.36,.15+reach))*.33,swim_blend);
 			vec3 moved;
 			if(upper) moved=shoulder+rotate_onto(normalize(elbow-shoulder),normalize(elbow2-shoulder))*(VERTEX-shoulder);
 			else moved=elbow2+rotate_onto(normalize(hand-elbow),normalize(hand2-elbow2))*(VERTEX-elbow);
@@ -152,6 +160,12 @@ void vertex(){
 		float tail=1.-smoothstep(-.95,.15,VERTEX.x);
 		VERTEX.z+=tail*tail*.15*sin(TIME*7.+MODEL_MATRIX[3].x+VERTEX.x*2.);
 	}
+	if(swim_blend>0.){
+		// Keep the chin up as the torso tips forward and the boots kick back.
+		float lower=1.-smoothstep(.75,1.43,VERTEX.y);
+		VERTEX.yz=vec2(1.20,0.)+turn(swim_blend*(.23+.73*lower))*(VERTEX.yz-vec2(1.20,0.));
+		VERTEX.y+=swim_blend*.11*sin(stroke*2.)*sign(VERTEX.x)*(1.-smoothstep(.1,.7,VERTEX.y));
+	}
 	surface_pos=VERTEX;
 	world_pos=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
 	world_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
@@ -161,8 +175,8 @@ void fragment(){
 	vec3 pigment=1.055*pow(max(COLOR.rgb,vec3(.0)),vec3(1./2.4))-.055;
 	float sun=dot(n,normalize(vec3(-.65,.95,.64)));
 	vec3 shade=mix(vec3(.68,.72,.79),vec3(1.04,1.01,.93),smoothstep(-.33,.89,sun));
-	float stroke=sin(surface_pos.y*32.+1.8*sin(surface_pos.x*4.)+surface_pos.z*4.);
-	float grain=smoothstep(.87,.99,stroke)*.025;
+	float pattern=sin(surface_pos.y*32.+1.8*sin(surface_pos.x*4.)+surface_pos.z*4.);
+	float grain=smoothstep(.87,.99,pattern)*.025;
 	vec3 lit=max(pigment,vec3(.025))*shade*(1.+grain)*mix(vec3(.44,.56,.74),vec3(1.),daylight)+pigment*vec3(.13,.027,0.)*dusk;
 	// After dark, about half the windows glow warm: the island's window glass, tagged in the vertex alpha.
 	if(windows && daylight<.6 && abs(COLOR.a-.7)<.1){
@@ -170,7 +184,7 @@ void fragment(){
 		float pick=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
 		lit=mix(lit,vec3(1.,.78,.42),step(.48,pick)*smoothstep(.6,.15,daylight)*.92);
 	}
-	if(cavern){
+	if(cavern && dot(world_pos.xz-mouth.xy,mouth.zw)<-1.0){
 		float glow=smoothstep(.64,.87,max(pigment.g,pigment.r));
 		float wash=.5+.5*sin(world_pos.x*2.+world_pos.z+sin(world_pos.z*3.+TIME)+TIME);
 		lit+=vec3(.02,.14,.15)*(.46+.54*wash)*(1.-smoothstep(.4,4.,world_pos.y));

@@ -69,9 +69,11 @@ func layout() -> Array:
 			r = Rect2(card.end.x - w, card.position.y - 76, w, 64)
 		out.append([key, main, r])
 		y -= 76
+	if main == "Dock":
+		out.append(["r","Walk deck",Rect2(right-146,y-56,146,56)])
 	var playing: bool = not game.cleaning.active and hud.panel == "" and hud.card.is_empty()
 	if playing and game.walking and game.inside == "" and game.phase == game.Phase.SAIL:
-		out.append(["space", "Jump", Rect2(right - 130, y - 52, 130, 52)])
+		if game.depth < .55: out.append(["space", "Jump", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62
 		out.append(["sprint", "Sprint: ON" if game.sprint_on else "Sprint", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62
@@ -180,7 +182,7 @@ func push_stick() -> void:
 		else: Input.action_release(pair[0])
 
 func send_key(id: String) -> void:
-	var code: Key = {"e": KEY_E, "q": KEY_Q, "b": KEY_B, "f": KEY_F, "g": KEY_G, "m": KEY_M, "esc": KEY_ESCAPE, "space": KEY_SPACE}[id]
+	var code: Key = {"r": KEY_R, "e": KEY_E, "q": KEY_Q, "b": KEY_B, "f": KEY_F, "g": KEY_G, "m": KEY_M, "esc": KEY_ESCAPE, "space": KEY_SPACE}[id]
 	for down in [true, false]:
 		var k := InputEventKey.new()
 		k.keycode = code

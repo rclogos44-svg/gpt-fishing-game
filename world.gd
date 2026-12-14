@@ -26,6 +26,7 @@ var swimmers: Array[Node3D] = []
 var swim_homes: Array[Vector3] = []
 var folk: Array = []
 var folk_paint := ShaderMaterial.new()
+var cavern_paint: ShaderMaterial
 var island_paint: ShaderMaterial
 var cave_light := OmniLight3D.new()
 var clock := 0.0
@@ -109,8 +110,10 @@ func _ready() -> void:
 	var cave := painted(preload("res://assets/tide_cavern.glb"))
 	add_child(cave)
 	camera_solid(cave)
-	var cavern_paint: ShaderMaterial = mat_cache["boat_paint"].duplicate()
+	cavern_paint = mat_cache["boat_paint"].duplicate()
 	cavern_paint.set_shader_parameter("cavern",true)
+	var mouth := Map.spot("cave_mouth")
+	cavern_paint.set_shader_parameter("mouth",Vector4(mouth.x,mouth.z,Map.cave.out[0],Map.cave.out[1]))
 	for part in cave.find_children("*","MeshInstance3D",true,false): part.material_override = cavern_paint
 	var isle := painted(preload("res://assets/lantern_isle.glb"))
 	add_child(isle)
@@ -322,7 +325,7 @@ func update_light(day_minutes: float) -> void:
 	sky_mat.set_shader_parameter("sun_angle", (day_minutes - 360.0) * TAU / 1440.0)
 	daylight = smoothstep(-.28, .27, sin((day_minutes - 360) * TAU / 1440))
 	dusk = (1.0 - absf(2.0 * daylight - 1.0))
-	for mat in [sky_mat, tide, folk_paint, island_paint, mat_cache.get("boat_paint"), mat_cache.get("fish_paint")]:
+	for mat in [sky_mat, tide, folk_paint, island_paint, cavern_paint, mat_cache.get("boat_paint"), mat_cache.get("fish_paint")]:
 		if mat == null: continue
 		mat.set_shader_parameter("daylight", daylight)
 		mat.set_shader_parameter("dusk", dusk)
