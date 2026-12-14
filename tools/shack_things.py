@@ -239,7 +239,6 @@ def basement():
     for k in range(9):
         t = (k + .5) / 9
         m.limb((lx + .3 * (1 - t), t * (H + .2), lz - .24), (lx + .3 * (1 - t), t * (H + .2), lz + .24), .022, .022, 'a07850', 5)
-    m.box((lx + .05, H + .12, lz), (.9, .05, .8), '2a221b')
     # Lanterns on brackets either side.
     for x in (-3.9, 3.9):
         m.box((x, 2.1, D0 + .02), (.06, .06, .3), '3b3733')

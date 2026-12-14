@@ -550,11 +550,35 @@ def cabin_room():
     """A cutaway of the fisher's room, with the front wall open to the camera."""
     m=Model()
     timbers=['a97850','b3885d','ad7b53','976b4d','bb9066']
-    m.box((0,-.14,0),(5.0,.28,4.05),'6d503d')
+    # Split both the floor slab and the planks at the hatch perimeter. Before
+    # the basement is built the missing pieces are a separate, removable plug.
+    plug=Model()
+    def floor_piece(x,y,z,w,h,d,color):
+        def split(center,size,lo,hi):
+            a,b=center-size/2,center+size/2
+            edges=[a]+[v for v in (lo,hi) if a<v<b]+[b]
+            return [((u+v)/2,v-u) for u,v in zip(edges,edges[1:])]
+        for cx,width in split(x,w,-1.84,-1.06):
+            for cz,depth in split(z,d,.85,1.51):
+                part=plug if -1.84<cx<-1.06 and .85<cz<1.51 else m
+                part.box((cx,y,cz),(width,h,depth),color)
+    floor_piece(0,-.14,0,5.0,.28,4.05,'6d503d')
     for j in range(16):
         z=-1.9+j*.245
         for i in range(3):
-            m.box((-1.62+i*1.62,.014,z),(1.61,.041,.239),timbers[(i*3+j)%5])
+            floor_piece(-1.62+i*1.62,.014,z,1.61,.041,.239,timbers[(i*3+j)%5])
+    plug.save('shack_floor_insert')
+    # Timber lining in deepening shade, with the upper rungs visible from above.
+    for k,color in enumerate(['493121','30221c','20191a','151416']):
+        y=-.11-.22*k
+        for side in (-1,1):
+            m.box((-1.45+.365*side,y,1.18),(.05,.22,.66),color)
+            m.box((-1.45,y,1.18+.31*side),(.68,.22,.04),color)
+    m.box((-1.45,-.89,1.18),(.78,.04,.66),'0e1116')
+    for side in (-1,1):
+        m.box((-1.71,-.43,1.18+.24*side),(.06,.85,.055),'855637')
+    for k in range(3):
+        m.box((-1.68,-.085-k*.34,1.18),(.065,.044,.48),['bf8952','7b5236','483323'][k])
     for j in range(12):
         y=.13+j*.21
         m.box((0,y,-1.96),(4.95,.201,.12),timbers[(j+2)%5])

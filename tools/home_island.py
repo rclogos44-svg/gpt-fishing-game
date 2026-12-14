@@ -1450,6 +1450,11 @@ def near_building(x, z, pad):
 
 
 # ---------------------------------------------------------------- the creek
+# Pond and stream share one mesh and the ocean material. Keep the old number
+# of colour samples so the seeded scenery downstream of this build stays put.
+fresh = Model()
+OUTLET_HALF = 3.4
+
 def creek():
     """Water running down the creek bed: a ribbon that never climbs, a few stones, reeds and two footbridges."""
     samples = []
@@ -1467,13 +1472,23 @@ def creek():
         bed = H(x, z)
         if bed < -.2:
             break
-        level = min(level, bed + .32)
-        width = .9 + .9 * ss(0, 14, where)
-        nx_, nz_ = -dz, dx
+        level = min(level, lerp(POND_LEVEL, bed + .32, ss(0, 2.4, where)))
+        # Extend the edges into the banks so the terrain shapes the shoreline.
+        width = lerp(OUTLET_HALF, 2.3, ss(0, 15, where)) + .75 * ss(49, 56, -x)
+        turn = ss(0, 6, where)
+        nx_, nz_ = lerp(-1., -dz, turn), dx * turn
         rows.append(((x + nx_ * width, level, z + nz_ * width), (x - nx_ * width, level, z - nz_ * width)))
     for k, (a, b) in enumerate(zip(rows, rows[1:])):
         c = rng.choice(['6fb2b6', '79bcbd', '68aaae']) if k % 5 else 'a7d7cf'
-        quad([a[0], a[1], b[1], b[0]], c, (0, 1, 0), .02)
+        fresh.polygon([a[0], a[1], b[1], b[0]], c, (0, 1, 0), .02)
+    # Ease down through sea level, ending below the lowest trough.
+    state = rng.getstate()
+    for x,z,y,w in [(-56,26,.10,3.1),(-57,26.5,.025,3.2),(-58,27,-.10,3.3)]:
+        a=rows[-1]
+        b=((x-.447*w,y,z-.894*w),(x+.447*w,y,z+.894*w))
+        fresh.polygon([a[0],a[1],b[1],b[0]], '68aaae', (0,1,0))
+        rows.append(b)
+    rng.setstate(state)
     for k in range(40):
         i = rng.randrange(len(samples) - 4)
         x, z, dx, dz, where = samples[i]
@@ -1550,9 +1565,16 @@ def pond():
     """The pond's still water, lily pads, reeds round its shore and a flat stone to fish from."""
     px, pz, r = POND
     n = 28
-    rim = [(px + (r + 1.0) * cos(2 * pi * k / n), POND_LEVEL, pz + (r + 1.0) * sin(2 * pi * k / n)) for k in range(n)]
+    # The straight final chord is exactly the first edge of the creek.
+    angle = atan2(OUTLET_HALF, r)
+    rim = [(px - OUTLET_HALF, POND_LEVEL, pz + r)]
+    for k in range(1, n - 1):
+        a = pi/2 + angle + (2*pi - 2*angle) * k / (n - 1)
+        rim.append((px + (r+1.)*cos(a), POND_LEVEL, pz + (r+1.)*sin(a)))
+    rim.append((px + OUTLET_HALF, POND_LEVEL, pz + r))
     for k in range(n):
-        m.polygon([(px, POND_LEVEL, pz), rim[(k + 1) % n], rim[k]], rng.choice(['5f9fa4', '64a6aa', '5a9a9f']), (0, 1, 0), .02)
+        fresh.polygon([(px, POND_LEVEL, pz), rim[(k + 1) % n], rim[k]], rng.choice(['5f9fa4', '64a6aa', '5a9a9f']), (0, 1, 0), .02)
+    fresh.save('inland_water')
     for k in range(9):
         a = rng.uniform(0, 2 * pi)
         d = rng.uniform(1.0, r - .6)

@@ -41,7 +41,7 @@ var cellar_air := Environment.new()
 var room: Node3D
 var cellar := Node3D.new()
 var decor := {}
-var opening := MeshInstance3D.new()
+var floor_insert: Node3D
 var tank_node: Node3D
 var water: MeshInstance3D
 var glass: MeshInstance3D
@@ -65,23 +65,13 @@ func _ready() -> void:
 		thing.rotation.y=d[2]
 		thing.hide()
 		decor[key]=thing
+	floor_insert=preload("res://assets/shack_floor_insert.glb").instantiate()
+	room.add_child(floor_insert)
 	wood.vertex_color_use_as_albedo=true
 	wood.cull_mode=BaseMaterial3D.CULL_DISABLED
 	for part in room.find_children("*","MeshInstance3D",true,false):
 		part.material_override=wood
 		part.layers=2
-	# A shallow shadow under the hinged lid hides the continuous cabin floor.
-	var recess:=BoxMesh.new()
-	recess.size=Vector3(TRAPDOOR.size.x,.012,TRAPDOOR.size.y)
-	opening.mesh=recess
-	opening.position=DECOR["basement"][1]+Vector3.UP*.006
-	opening.layers=2
-	var dark:=StandardMaterial3D.new()
-	dark.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	dark.albedo_color=Color("#211e20")
-	opening.material_override=dark
-	opening.hide()
-	room.add_child(opening)
 	add_child(cellar)
 	cellar.position=CELLAR
 	cellar.hide()
@@ -176,7 +166,7 @@ func _process(dt: float) -> void:
 
 # Show what the plans have built: decorations upstairs, and the tank (0 none, 1 small, 2 big, 3 huge) with its fish.
 func show_builds(built: Dictionary) -> void:
-	opening.visible=built.has("basement")
+	floor_insert.visible=not built.has("basement")
 	for key in decor: decor[key].visible=built.has(key)
 
 func fill_tank(new_stage: int, kinds: Array, world: Node) -> void:

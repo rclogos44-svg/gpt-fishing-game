@@ -742,7 +742,7 @@ func go_down() -> void:
 	go.tween_property(walker, "position", Cabin.ORIGIN + HATCH_STEP, .29)
 	go.parallel().tween_property(walker, "rotation:y", lerp_angle(walker.rotation.y, -PI*.5, 1.), .29)
 	go.tween_method(cabin.hatch_angle, 0., 1.38, .33)
-	go.parallel().tween_property(doorway_fade, "modulate:a", 1., .21).set_delay(.18)
+	go.parallel().tween_property(doorway_fade, "modulate:a", 1., .21).set_delay(.34)
 	go.tween_callback(switch_floor.bind(true))
 	go.tween_method(climb, CLIMB_HEIGHT, 0., .82)
 	go.parallel().tween_property(doorway_fade, "modulate:a", 0., .21)

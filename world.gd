@@ -116,6 +116,11 @@ func _ready() -> void:
 	tide.shader = preload("res://assets/sea.gdshader")
 	tide.set_shader_parameter("depth_map", depth_texture())
 	tide.set_shader_parameter("depth_rect", Vector4(Map.x0, Map.z0, (Map.nx - 1) * Map.cell, (Map.nz - 1) * Map.cell))
+	var inland := preload("res://assets/inland_water.glb").instantiate()
+	add_child(inland)
+	for part in inland.find_children("*", "MeshInstance3D", true, false):
+		part.material_override = tide
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var surface := mesh_node(self, ocean, tide)
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh_node(self, sea_ring(160, 2000), tide).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

@@ -10,6 +10,7 @@ uniform float float_active;
 uniform sampler2D depth_map : filter_linear, repeat_disable;
 uniform vec4 depth_rect = vec4(-126.,-102.,252.,204.);
 varying vec2 p;
+varying float level;
 float hash(vec2 a){return fract(sin(dot(a,vec2(127.1,311.7)))*43758.5453);}
 float noise2(vec2 a){
 	vec2 i=floor(a), f=fract(a);
@@ -17,7 +18,12 @@ float noise2(vec2 a){
 	return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
 }
 #include "res://assets/air.gdshaderinc"
-void vertex(){p=(MODEL_MATRIX*vec4(VERTEX,1.)).xz; VERTEX.y=.028*sin(p.x*.85+p.y*.76+TIME*.95)+.018*sin(p.y*1.18-TIME*1.28);}
+void vertex(){
+	p=(MODEL_MATRIX*vec4(VERTEX,1.)).xz;
+	level=VERTEX.y;
+	float swell=.028*sin(p.x*.85+p.y*.76+TIME*.95)+.018*sin(p.y*1.18-TIME*1.28);
+	VERTEX.y+=swell*mix(1.,.12,smoothstep(0.,.65,level));
+}
 void fragment(){
 	float t=mod(TIME,900.);
 	float far_view=distance(p,CAMERA_POSITION_WORLD.xz);
@@ -27,6 +33,11 @@ void fragment(){
 	float sparkle=1.-smoothstep(24.,66.,far_view);
 	float settle=smoothstep(48.,135.,far_view);
 	vec2 q=p+vec2(.35*sin(p.y*.48+t*.38),.12*sin(p.x*1.2+t*.68));
+	// The stream slows into the lily pond and takes on the sea's colour at its mouth.
+	float fresh=smoothstep(.0,.55,level);
+	float still=smoothstep(8.6,10.73,level);
+	vec2 downstream=mix(vec2(-.89,.45),vec2(-.25,.97),smoothstep(1.,3.,level));
+	q-=downstream*1.2*sin(t*.38)*fresh*(1.-still);
 	float swell=noise2(q*.24+vec2(.04*t,0.));
 	float longwave=noise2(q*vec2(.57,3.7)-vec2(.14*t,.33*t));
 	float small=noise2(q*vec2(1.6,7.4)+vec2(.22*t,.47*t));
@@ -41,11 +52,14 @@ void fragment(){
 	vec3 below=texture(scene,clamp(SCREEN_UV+vec2(longwave-.5,small-.5)*vec2(.016,.004)*calm,vec2(.001),vec2(.999))).rgb;
 	float school=9.;
 	sea=mix(below,sea,mix(.44,.78,smoothstep(1.5,3.4,school))+.035*small);
+	vec3 pool=mix(vec3(.18,.53,.54),vec3(.32,.69,.64),swell);
+	sea=mix(sea,mix(pool,below,.12)+.04*(longwave-.5),fresh);
+	sparkle*=1.-.58*still;
 	float crest=smoothstep(.694,.717,longwave*.79+small*.21)*(1.-smoothstep(.72,.81,longwave*.79+small*.21));
 	float glint=smoothstep(.69,.82,small)*smoothstep(.42,.72,longwave);
 	sea+=vec3(.28,.27,.20)*(crest*.66+glint*.57)*sparkle;
 	float beach=1.-smoothstep(.025,.15,abs(fract((d+.17*sin(t+p.x)+swell*.7)*1.22-t*.25)-.50));
-	sea=mix(sea,vec3(.83,.90,.77),beach*(1.-smoothstep(-.2,1.35,d))*.8);
+	sea=mix(sea,vec3(.83,.90,.77),beach*(1.-fresh)*(1.-smoothstep(-.2,1.35,d))*.8);
 	vec2 rel=p-boat_xz;
 	float aft=-dot(rel,heading);
 	float across=abs(dot(rel,vec2(-heading.y,heading.x)));
