@@ -287,6 +287,7 @@ func add_folk() -> void:
 	for part in grill.find_children("*", "MeshInstance3D", true, false): part.material_override = still_paint
 
 func update_light(day_minutes: float) -> void:
+	sky_mat.set_shader_parameter("sun_angle", (day_minutes - 360.0) * TAU / 1440.0)
 	daylight = smoothstep(-.28, .27, sin((day_minutes - 360) * TAU / 1440))
 	dusk = (1.0 - absf(2.0 * daylight - 1.0))
 	for mat in [sky_mat, tide, folk_paint, island_paint, mat_cache.get("boat_paint"), mat_cache.get("fish_paint")]:

@@ -1058,10 +1058,9 @@ def wharf():
     barrel(-28.0, BOARD_Z0 + 1.3, DECK_Y, '8a6448')
     crate(-27.3, BOARD_Z0 + .65, DECK_Y)
     crate(-27.3, BOARD_Z0 + .65, DECK_Y + .55, color='9b7150', s=.45)
-    lobster_pot(3.2, BOARD_Z1 - .9, DECK_Y)
-    lobster_pot(3.3, BOARD_Z1 - .9, DECK_Y + .31)
-    lobster_pot(4.1, BOARD_Z1 - 1.5, DECK_Y)
-    solid(3.6, BOARD_Z1 - 1.2, .8, .6, False, DECK_Y + .6)
+    unseen(lobster_pot, 3.2, BOARD_Z1 - .9, DECK_Y)
+    unseen(lobster_pot, 3.3, BOARD_Z1 - .9, DECK_Y + .31)
+    unseen(lobster_pot, 4.1, BOARD_Z1 - 1.5, DECK_Y)
     coil(JETTY_X1 - .7, 52.5, DECK_Y)
     coil(18.0, BOARD_Z1 - .9, DECK_Y, 'b8463c')
     # A notice board by the jetty, with pinned notes.

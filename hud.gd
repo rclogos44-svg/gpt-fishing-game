@@ -63,6 +63,10 @@ func _process(dt: float) -> void:
 func box(rect: Rect2, color: Color, radius := 12) -> void:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
+	if rect.size.y >= 40 and (color == NAVY or rect.size.x >= 320):
+		style.shadow_size = 6
+		style.shadow_offset = Vector2(0, 4)
+		style.shadow_color = Color("#09243338")
 	style.set_corner_radius_all(radius)
 	draw_style_box(style, rect)
 
@@ -135,16 +139,26 @@ func clover(at: Vector2, s: float) -> void:
 
 # ---------------------------------------------------------------- the frame
 func play_button() -> Rect2:
-	return Rect2(size * .5 + Vector2(-80, 20), Vector2(160, 48))
+	return Rect2(size * .5 + Vector2(-88, -4), Vector2(176, 52))
 
 func _draw() -> void:
 	hits.clear()
 	if title_open:
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#143338b8"))
-		draw_string(title_font, Vector2(0, size.y * .5 - 10), "Bellwater Cove", HORIZONTAL_ALIGNMENT_CENTER, size.x, 60, PAPER)
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#102c392b"))
+		var c := size*.5 - Vector2(0,44)
+		var px := mini(84, int(size.x*.119))
+		var crest := c - Vector2(0,px+14)
+		for side in [-1,1]:
+			draw_line(crest + Vector2(side*42,0),crest + Vector2(side*139,0),PAPER,2,true)
+			draw_circle(crest + Vector2(side*34,0),3,GOLD,true,-1,true)
+		fish_stamp(crest + Vector2(3,0),1.45,GOLD)
+		draw_string_outline(title_font,Vector2(0,c.y+7),"Bellwater Cove",HORIZONTAL_ALIGNMENT_CENTER,size.x,px,8,Color("#12353bd0"))
+		draw_string(title_font,Vector2(0,c.y+3),"Bellwater Cove",HORIZONTAL_ALIGNMENT_CENTER,size.x,px,PAPER)
 		var play := play_button()
-		box(play, PAPER, 8)
-		draw_string(sans, play.position + Vector2(0, 31), "Play", HORIZONTAL_ALIGNMENT_CENTER, play.size.x, 22, INK)
+		box(play.grow(3),INK,28)
+		box(play,GOLD,26)
+		box(play.grow(-3),PAPER,24)
+		centered("Play",play.get_center(),play.get_center().y+8,26,INK,title_font)
 		return
 	if game.cleaning.active: return
 	draw_clock()
@@ -196,8 +210,8 @@ func caught_kinds() -> int:
 # Three slots: rod (1), map (2) and backpack (3). slot_at answers with the game's Slot value (ROD 1, MAP 2,
 # BACKPACK 3) or 4 for the journal badge.
 func slot_rect(i: int) -> Rect2:
-	var width := 64.0
-	return Rect2((size.x - 3 * width) * .5 + i * width, size.y - 74, width - 4, 58)
+	var width := 68.0
+	return Rect2((size.x - 3 * width) * .5 + i * width, size.y - 74, width - 6, 58)
 
 func slot_at(pos: Vector2) -> int:
 	if title_open: return -1
@@ -210,8 +224,9 @@ func draw_hotbar() -> void:
 	for i in 3:
 		var r := slot_rect(i)
 		var on: bool = (i == 0 and active_slot == 1) or (i == 1 and panel == "map") or (i == 2 and panel in ["backpack", "journal"])
-		box(r, GOLD if on else Color("#4d6662"), 8)
-		box(r.grow(-2), Color("#284d4b") if on else Color("#193c3f"), 6)
+		box(r.grow(1),NAVY,11)
+		box(r, GOLD if on else Color("#53706b"), 10)
+		box(r.grow(-2), Color("#325859") if on else Color("#193c3f"), 8)
 		if not touch_mode: ink(str(i + 1), r.position + Vector2(5, 13), 11, GOLD)
 		var c := r.get_center() - Vector2(0, 4)
 		match i:
@@ -286,7 +301,45 @@ func draw_reel() -> void:
 func card_rect() -> Rect2:
 	return Rect2(size.x - 404, size.y - 350, 380, 258)
 
+func draw_grill() -> void:
+	var r := card_rect()
+	var o := r.position
+	var c := r.get_center()
+	box(r,SHEET,16)
+	ink("Grandad’s grill",o+Vector2(20,34),26,INK,title_font)
+	ink("Side %d / 2" % (game.grill_side+1),o+Vector2(286,32),16,INK)
+	box(Rect2(o+Vector2(20,46),Vector2(340,84)),Color("#303e40"),10)
+	for j in 20:
+		var start := o + Vector2(32+j*16,52)
+		draw_line(start,start+Vector2(0,72),Color("#49504b"),4)
+		var f := fmod(game.grill_elapsed*.6+j*.36,1.)
+		draw_circle(start+Vector2(0,70-f*59),2.3*(1-f),GOLD)
+	var fish_at := o + Vector2(190,88)
+	var flip := 1.-smoothstep(0.,.38,game.grill_elapsed) if game.grill_side else 0.
+	draw_set_transform(fish_at-Vector2(0,18*sin(PI*flip)),0.,Vector2(1,absf(cos(PI*flip))))
+	draw_texture_rect(portraits[game.grill_fish],Rect2(-80,-40,160,80),false,Color(1.22,1.,.78) if game.grill_side else Color.WHITE)
+	draw_set_transform(Vector2.ZERO)
+	var bar := Rect2(o+Vector2(24,143),Vector2(332,12))
+	box(bar,Color("#be7350"),6)
+	box(Rect2(bar.position,Vector2(bar.size.x*game.READY_LOW,12)),Color("#759aab"),6)
+	draw_rect(Rect2(bar.position+Vector2(bar.size.x*game.READY_LOW,0),Vector2(bar.size.x*(game.READY_HIGH-game.READY_LOW),12)),Color("#48885e"))
+	var mark := bar.position + Vector2(bar.size.x*game.heat(),6)
+	draw_circle(mark,10,INK,true,-1,true)
+	draw_circle(mark,7,PAPER,true,-1,true)
+	var hint := "Tap in the green" if touch_mode else "Click or press Space in the green"
+	if game.grill_tip != "": hint = game.grill_tip + "  ·  Try again"
+	centered(hint,c,o.y+183,16,INK,sans)
+	card_button = Rect2(o+Vector2(20,197),Vector2(214,43))
+	card_button2 = Rect2(o+Vector2(244,197),Vector2(116,43))
+	box(card_button,INK,10)
+	box(card_button2,LINE,10)
+	centered("Plate" if game.grill_side else "Flip",card_button.get_center(),o.y+225,19,PAPER,sans)
+	centered("Cancel",card_button2.get_center(),o.y+225,16,INK,sans)
+
 func draw_card() -> void:
+	if game.grill_fish >= 0:
+		draw_grill()
+		return
 	var r := card_rect()
 	box(r, Color("#f5e5bf"), 12)
 	ink(card.title, r.position + Vector2(22, 40), 28, INK, title_font)
@@ -399,6 +452,10 @@ func draw_backpack() -> void:
 	var w := 720.0
 	var h := 520.0
 	var origin := sheet(w, h, "Backpack")
+	var toggle := Rect2(origin + Vector2(502,16),Vector2(114,30))
+	box(toggle, INK if game.music_on else LINE, 7)
+	centered("Music on" if game.music_on else "Music off",toggle.get_center(),toggle.position.y+20,14,PAPER if game.music_on else INK,sans)
+	hits.append([toggle,"music"])
 	var goal: int = game.next_level_xp()
 	ink("Level %d   ·   %d%s xp" % [game.level(), game.xp, (" / %d" % goal) if goal > 0 else ""], origin + Vector2(190, 40), 15, MUTED)
 	# Left: the cooler's fish.
@@ -555,6 +612,10 @@ func click(pos: Vector2) -> bool:
 		var what: String = hit[1]
 		if what == "close": panel = ""
 		elif what == "journal": panel = "journal"
+		elif what == "music":
+			game.music_on = not game.music_on
+			game.music.stream_paused = not game.music_on
+			game.save_game()
 		elif what == "backpack": panel = "backpack"
 		elif what.begins_with("fish:"): selected = int(what.substr(5))
 		elif what.begins_with("lure:"):

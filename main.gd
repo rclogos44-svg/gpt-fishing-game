@@ -58,6 +58,11 @@ var walker := Node3D.new()
 var gait := ShaderMaterial.new()
 var seated_paint: ShaderMaterial
 var rod: MeshInstance3D
+var spool := Node3D.new()
+var music := AudioStreamPlayer.new()
+var music_on := true
+var release_catch := false
+var land_at := Vector3.ZERO
 var line_mesh: MeshInstance3D
 var float_body := Node3D.new()
 var carried_cooler: Node3D
@@ -144,6 +149,12 @@ var dishes: Array = []
 var xp := 0
 var favours := [0, 0, 0, 0, 0]
 var stove_pick := 0
+var grill_fish := -1
+var grill_side := 0
+var grill_elapsed := 0.0
+var grill_tip := ""
+const READY_LOW := .46
+const READY_HIGH := .84
 var favour_marks: Array = []
 const DISH_ROOM := 8
 # The XP each level needs, from level 1. XP comes from what fills the game, not from repeating the same catch.
@@ -264,6 +275,9 @@ func _ready() -> void:
 	Map.load_map()
 	shop_defs()
 	add_child(audio)
+	add_child(music)
+	music.stream = preload("res://assets/audio/shore.ogg")
+	music.volume_db = -48
 	add_child(world)
 	mat_cache = world.mat_cache
 	add_child(cabin)
@@ -301,10 +315,21 @@ func _ready() -> void:
 	carried_cooler.scale = Vector3.ONE / .72
 	carried_cooler.position = Vector3(0, .60, .78)
 	rod = cord(walker, "69432c")
+	var enamel := StandardMaterial3D.new()
+	enamel.vertex_color_use_as_albedo = true
+	enamel.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	enamel.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rod.material_override = enamel
+	rod.add_child(spool)
+	world.bead(spool, Vector3(0, -.06, 0), Vector3(.023, .085, .025), "423330")
+	world.bead(spool, Vector3(0, -.135, 0), Vector3(.077, .103, .103), "264148")
+	for sign_x in [-1, 1]:
+		world.bead(spool, Vector3(sign_x*.057, -.135, 0), Vector3(.022, .091, .091), "e9aa51")
+		world.bead(spool, Vector3(sign_x*.079, -.135, 0), Vector3(.013, .048, .048), "80402e")
+	world.bead(spool, Vector3(.11, -.17, 0), Vector3(.047, .022, .022), "362c2a")
 	line_mesh = cord(self, "f4e3b7")
-	for color in ["69432c", "f4e3b7"]:
-		world.paint(color).cull_mode = BaseMaterial3D.CULL_DISABLED
-		world.paint(color).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	world.paint("f4e3b7").cull_mode = BaseMaterial3D.CULL_DISABLED
+	world.paint("f4e3b7").shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	add_child(float_body)
 	world.bead(float_body, Vector3(0, .045, 0), Vector3(.09, .12, .09), "f8ddac")
 	world.bead(float_body, Vector3(0, .14, 0), Vector3(.084, .085, .084), "e55e3e")
@@ -334,17 +359,51 @@ func _ready() -> void:
 	frame = actor().position
 	update_camera(1.0)
 	refresh_hud()
+	camera.position = Vector3(17, 6, 75)
+	camera.look_at(Vector3(-7, 5.0, 36))
+	world.update_light(465)
 
 func cord(parent: Node3D, color: String) -> MeshInstance3D:
 	var node := world.mesh_node(parent, ImmediateMesh.new(), world.paint(color))
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return node
 
+# Cork handle, ferrules, lacquered bamboo and silk wraps follow the same curve as the line tip.
+const ROD_STOPS = [-.155,-.135,.105,.13,.19,.21,.36,.49,.51,.66,.78,.8,.94,.97,1.]
+const ROD_WIDTH = [.045,.045,.039,.039,.031,.03,.026,.024,.024,.021,.019,.019,.015,.014,.012]
+const ROD_FINISH = ["34393a","d99d59","ffcd74","244349","ffcd74","a95632","af5832","ffd47a","ab532c","bd6837","ffe298","c57c3e","e34c26","fff0ba"]
+func draw_rod(hand: Vector3, bow: Vector3) -> void:
+	if not rod.visible: return
+	var axis := (tip - hand + bow*3.2).normalized()
+	spool.position = hand.lerp(tip,.15) + bow*.51
+	spool.basis = Basis.looking_at(axis, Vector3.UP)
+	var side := spool.basis.x
+	var mesh: ImmediateMesh = rod.mesh
+	mesh.clear_surfaces()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var previous := PackedVector3Array()
+	for i in ROD_STOPS.size():
+		var t: float = ROD_STOPS[i]
+		var center := hand.lerp(tip,t) + bow*(4*t*(1-t))
+		var up := side.cross(tip-hand+bow*(4-8*t)).normalized()
+		var ring := PackedVector3Array()
+		for j in 6:
+			var a := TAU*j/6.
+			ring.append(center + (side*cos(a)+up*sin(a))*ROD_WIDTH[i])
+		if i > 0:
+			var finish_color := Color(ROD_FINISH[i-1])
+			for j in 6:
+				var k := (j+1)%6
+				mesh.surface_set_color(finish_color.darkened(.16 + .15*sin(TAU*j/6.)))
+				for point in [previous[j],ring[j],ring[k],previous[j],ring[k],previous[k]]:
+					mesh.surface_add_vertex(point)
+		previous = ring
+	mesh.surface_end()
+
 func draw_cord(node: MeshInstance3D, a: Vector3, b: Vector3, bow: Vector3, width: float) -> void:
 	var mesh: ImmediateMesh = node.mesh
 	mesh.clear_surfaces()
 	var side := (b - a).cross(camera.global_position - node.to_global((a + b) * .5)).normalized() * width
-	if node == rod: side = Vector3.RIGHT * width
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	for i in 13:
 		var t := i / 12.0
@@ -355,7 +414,8 @@ func draw_cord(node: MeshInstance3D, a: Vector3, b: Vector3, bow: Vector3, width
 
 func sound(sample: AudioStream, volume: float) -> void:
 	audio.stream = sample
-	audio.volume_db = volume
+	audio.volume_db = volume - (2 if sample == NIBBLE else 6)
+	audio.pitch_scale = .86 if sample == CLICK else .94
 	audio.play()
 
 func actor() -> Node3D:
@@ -373,6 +433,7 @@ func load_game() -> void:
 		biggest[i] = float(logbook.get_value("biggest", key, 0.0))
 		biggest_lure[i] = int(logbook.get_value("biggest_lure", key, -1))
 	money = logbook.get_value("island", "coins", 20)
+	music_on = logbook.get_value("island", "music", true)
 	day_minutes = logbook.get_value("island", "time", 540.0)
 	for key in ["lures_owned", "colours_owned", "boats_owned"]:
 		var saved: Array = logbook.get_value("island", key, [])
@@ -433,7 +494,7 @@ func save_game() -> void:
 		logbook.set_value("biggest_lure", key, biggest_lure[i])
 	var feet := walker.position
 	if inside != "": feet = Map.spot(inside + "_door")
-	var state := {"coins": money, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
+	var state := {"music": music_on, "coins": money, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
 		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
 		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD,
 		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm,
@@ -491,6 +552,37 @@ func cookable() -> Array:
 	for i in Catalog.COUNT:
 		if hold[i] + scaled[i] + fillets[i] > 0: out.append(i)
 	return out
+
+func heat() -> float:
+	return .5 - .5*cos(grill_elapsed * 1.88)
+
+func grill_action(second: bool) -> void:
+	if grill_fish < 0:
+		var fish := cookable()
+		if fish.is_empty(): return
+		if second:
+			stove_pick = (stove_pick + 1) % fish.size()
+			return
+		if dishes.size() >= DISH_ROOM:
+			toast("Give a dish away to make room.")
+			return
+		grill_fish = fish[stove_pick % fish.size()]
+		grill_side = 0
+	elif second:
+		grill_fish = -1
+	elif heat() < READY_LOW or heat() > READY_HIGH:
+		grill_tip = "A little cool" if heat() < READY_LOW else "A little hot"
+		return
+	elif grill_side == 0:
+		grill_side = 1
+		sound(preload("res://assets/audio/sizzle.wav"), -10)
+	else:
+		cook(grill_fish)
+		grill_fish = -1
+		var left := cookable()
+		if not left.is_empty(): stove_pick %= left.size()
+	grill_elapsed = 0.0
+	grill_tip = ""
 
 func cook(fish: int) -> void:
 	if dishes.size() >= DISH_ROOM:
@@ -1010,14 +1102,7 @@ func card_pressed(second := false) -> void:
 				var left := tank_ready()
 				if not left.is_empty(): tank_pick = tank_pick % left.size()
 		"stove":
-			var fish := cookable()
-			if fish.is_empty(): return
-			if second:
-				stove_pick = (stove_pick + 1) % fish.size()
-			else:
-				cook(fish[stove_pick % fish.size()])
-				var left := cookable()
-				if not left.is_empty(): stove_pick = stove_pick % left.size()
+			grill_action(second)
 		"folk":
 			var i := int(parts[1])
 			var f: Dictionary = FOLK[i]
@@ -1198,10 +1283,26 @@ func _input(event: InputEvent) -> void:
 		var click: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and hud.play_button().has_point(event.position)
 		if enter_key or click:
 			hud.title_open = false
+			update_camera(1.0)
+			world.update_light(day_minutes)
+			music.play()
+			music.stream_paused = not music_on
+			create_tween().tween_property(music, "volume_db", -14.0, 3.0)
 			hud.queue_redraw()
 			get_viewport().set_input_as_handled()
 		return
 	if launching: return
+	if grill_fish >= 0:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode in [KEY_ESCAPE, KEY_E]:
+				grill_fish = -1
+				card_item = ""
+				ui_tick = 0
+			elif event.keycode in [KEY_ENTER, KEY_SPACE]: card_pressed()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			if hud.card_button2.has_point(event.position): card_pressed(true)
+			elif hud.card_rect().has_point(event.position): card_pressed()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		look_pending = event.pressed and inside == "" and hud.panel == ""
 		look_distance = 0.0
@@ -1507,16 +1608,25 @@ func land_catch() -> void:
 	if record:
 		biggest[target] = kg
 		biggest_lure[target] = lure
-	if cooler_full():
+	release_catch = cooler_full()
+	if release_catch:
 		toast("Your cooler is full: the %s swims off. Sell at the fish house." % Catalog.NAMES[target], 4.0)
-		timer = -1.0
 	else:
 		hold[target] += 1
 		var line := "%s  ·  %s" % [Catalog.NAMES[target], Catalog.weight_text(kg)]
 		if first: line = "New in your journal!  " + line
 		elif record and counts[target] > 1: line += "  ·  Your biggest!"
 		toast(line, 4.0)
-		timer = 1.0
+	land_at = cast_at
+	if walking and not release_catch:
+		land_at = walker.position
+		for angle in [0., PI, PI*.5, -PI*.5]:
+			var p := walker.position + Vector3.RIGHT.rotated(Vector3.UP, walker.rotation.y + angle)*.83
+			p.y = Map.ground(p.x, p.z)
+			if p.y > 0 and absf(p.y-walker.position.y) < .45:
+				land_at = p
+				break
+		land_at.y += .105
 	land_from = prize.global_position
 	save_game()
 
@@ -1529,26 +1639,27 @@ func finish(message: String) -> void:
 	if is_instance_valid(prize): prize.queue_free()
 	prize = null
 
-# The fish leaps out of the water by you, then shrinks away into the cooler.
 func animate_landed(dt: float) -> void:
 	land_time += dt
-	# On foot the fish goes into the cooler on your back; afloat, into the cooler in the boat.
-	var cooler_at: Vector3 = walker.to_global(Vector3(0, 1.35, -.45)) if walking else boat_cooler.global_position + Vector3(0, .35, 0)
-	var show_at := actor().to_global(Vector3(.4, 1.5, .9) if walking else Vector3(.6, 1.6, .9))
-	if timer < 0:
-		# Full cooler: back into the sea.
-		var t := clampf(land_time / 1.2, 0, 1)
-		prize.position = land_from.lerp(cast_at, t) + Vector3.UP * sin(t * PI) * 1.2
+	var t := clampf(land_time / .86, 0, 1)
+	if not walking and not release_catch:
+		land_at = boat.to_global(Vector3(-.61, .34, .23))
+	var at := land_from.lerp(land_at,t) + Vector3.UP * (7.2*t*(1-t))
+	prize.rotation.y += dt * (2.6 if t < 1 else .5)
+	if release_catch:
+		prize.position = at
 		if t >= 1:
 			sound(SPLASH, -10)
 			finish("")
 		return
-	var rise := smoothstep(0.0, .45, land_time)
-	var into := smoothstep(1.15, 1.75, land_time)
-	prize.position = land_from.lerp(show_at, rise).lerp(cooler_at, into) + Vector3.UP * .12 * sin(land_time * 6) * (1 - into)
-	prize.rotation.y = lerp_angle(prize.rotation.y, PI * .5 + .4 * sin(land_time * 3), 1 - exp(-dt * 4))
+	var hop := clampf((land_time-.86)/.46,0,1)
+	var into := smoothstep(1.32, 1.8, land_time)
+	var cooler_at := walker.to_global(Vector3(0, 1.35, -.45)) if walking else boat_cooler.global_position + Vector3.UP*.35
+	at.y += .2*absf(sin(hop*TAU))*(1-hop)
+	prize.position = at.lerp(cooler_at,into) + Vector3.UP*.38*sin(PI*into)
+	if target not in Catalog.FLAT: prize.rotation.x = smoothstep(.5,1.,t)*1.45 - .5*sin(hop*TAU)
 	prize.scale = Vector3.ONE * Catalog.SIZE[target] * target_size * (1.0 - .95 * into)
-	if land_time > 1.8: finish("")
+	if land_time >= 1.8: finish("")
 
 # ---------------------------------------------------------------- the frame
 func _physics_process(dt: float) -> void:
@@ -1560,6 +1671,9 @@ func _physics_process(dt: float) -> void:
 		return
 	clock += dt
 	update_world(dt)
+	if grill_fish >= 0:
+		grill_elapsed += dt
+		hud.queue_redraw()
 	world.animate(dt)
 	if cleaning.active:
 		cleaning.advance(dt)
@@ -1576,8 +1690,7 @@ func _physics_process(dt: float) -> void:
 	boat.rotation.z = .021 * sin(clock * 1.5)
 	boat.rotation.x = .032 * sin(clock * 1.9 + .3)
 	angler.rotation.x = .025 * sin(clock * 1.9) - (.07 if phase == Phase.REEL else 0.0)
-	tip = Vector3(1.48, 1.85, .90) if not walking else Vector3(1.70, 2.18, .98)
-	if walking: tip = Vector3(.32, 2.05, 1.55)
+	tip = Vector3(.85, 2.18, 1.52) if walking else Vector3(1.48, 1.85, .90)
 	var bend := .14
 	seated_paint.set_shader_parameter("cast_lift", 0)
 	gait.set_shader_parameter("cast_lift", 0)
@@ -1590,7 +1703,7 @@ func _physics_process(dt: float) -> void:
 		tip.y -= tension * .48
 		bend += tension * .29
 	var hand := Vector3(.05, 1.06, .36) if walking else Vector3(.04, .92, .26)
-	draw_cord(rod, hand, tip, Vector3(0, bend, 0), .019)
+	draw_rod(hand, Vector3(0, bend, 0))
 	animate_gait(dt)
 	animate_sleep(dt)
 	if phase != Phase.SAIL: speed = move_toward(speed, 0, dt * 2)
@@ -1642,6 +1755,7 @@ func _physics_process(dt: float) -> void:
 				next_tick = clock + .32
 			hud.queue_redraw()
 			var landing := actor().to_global(Vector3(.4, .12, 1.6) if walking else Vector3(.4, .12, 1.3))
+			landing = landing.lerp(cast_at, .28)
 			landing.y = cast_at.y
 			var sway := Vector3(cos(reel.fish_angle) * .72, 0, sin(reel.fish_angle) * .38)
 			float_body.position = cast_at.lerp(landing, reel.progress) + sway * (1. - reel.progress)

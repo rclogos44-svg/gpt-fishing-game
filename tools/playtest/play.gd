@@ -86,6 +86,7 @@ func hold_key(action: String, seconds: float) -> void:
 
 func run() -> void:
 	await frames(5)
+	await shot("title")
 	await key(KEY_ENTER)
 	check(not game.hud.title_open, "Play should close the title")
 	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch"]:
@@ -195,6 +196,10 @@ func hotbar() -> void:
 	await shot("backpack")
 	# The charm slot is there but locked at the start.
 	check(game.charm == -1, "no charm at the start")
+	await click(find_hit("music").get_center())
+	check(game.music.stream_paused, "Music off should pause the shore theme")
+	await click(find_hit("music").get_center())
+	check(not game.music.stream_paused, "Music on should resume the theme")
 	var journal := find_hit("journal")
 	check(journal != Rect2(), "the backpack should have a journal button")
 	await click(journal.get_center())
@@ -244,6 +249,9 @@ func fishing() -> void:
 	await wait(.5)
 	check(game.rod.visible, "the rod should stay in hand while the fish is landed")
 	await shot("landed")
+	check(not game.release_catch and game.land_at.y > 0 and game.land_at.distance_to(game.walker.position) < 1., "fish should land on the jetty")
+	await wait(.5)
+	await shot("deck")
 	await wait(2.0)
 	check(game.phase == game.Phase.SAIL, "the landed fish should go into the cooler")
 	check(game.rod.visible, "the rod should still be in hand after a catch")
@@ -405,6 +413,16 @@ func shack() -> void:
 		var fish_before: int = game.cooler_load()
 		var picked: int = game.cookable()[game.stove_pick]
 		if picked == 11: await click(game.hud.card_button2.get_center())
+		await click(game.hud.card_button.get_center())
+		check(game.grill_fish >= 0, "Cook should light the grill")
+		game.grill_elapsed = 0
+		game.card_pressed()
+		check(game.grill_side == 0 and game.cooler_load() == fish_before, "a missed flip should keep the fish")
+		await shot("grill_flip")
+		game.grill_elapsed = .9
+		await key(KEY_SPACE)
+		check(game.grill_side == 1 and game.cooler_load() == fish_before, "flip before plating")
+		game.grill_elapsed = .9
 		await click(game.hud.card_button.get_center())
 		check(game.dishes.size() == dishes_before + 1 and game.cooler_load() == fish_before - 1, "Cook it should turn a fish into a dish")
 		game.card_item = ""
@@ -595,6 +613,25 @@ func boat() -> void:
 	check(game.boat.position.distance_to(from) > 1.0, "forward should sail")
 	await frames(10)
 	await shot("sailing")
+	var before: int = game.cooler_load()
+	for full in [false,true]:
+		if full: game.hold[0] += game.Catalog.COOLER_ROOM - game.cooler_load()
+		game.target = 3
+		game.target_size = 1.
+		game.cast_at = game.boat.to_global(Vector3(0,0,5))
+		game.prize = game.world.painted(game.Catalog.MODELS[3],true)
+		game.add_child(game.prize)
+		game.prize.position = game.boat.to_global(Vector3(0,0,2))
+		game.land_catch()
+		await wait(1.)
+		if full:
+			check(game.phase == game.Phase.SAIL and game.cooler_load() == game.Catalog.COOLER_ROOM and game.land_at == game.cast_at, "full cooler releases into water")
+		else:
+			check(game.phase == game.Phase.LANDED and game.boat.to_local(game.land_at).length() < 1., "fish should land aboard")
+			await shot("aboard")
+			await wait(1.)
+			check(game.cooler_load() == before + 1, "boat catch should be stored once")
+	game.hold[0] -= game.Catalog.COOLER_ROOM - before - 1
 	game.boat.position = game.Map.spot("boat_berth") + Vector3(0, 0, 2)
 	await frames(3)
 	await key(KEY_E)

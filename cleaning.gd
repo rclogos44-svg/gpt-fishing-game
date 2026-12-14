@@ -628,13 +628,13 @@ func scrape(hit: Vector3, moved: float, pos: Vector2) -> void:
 		idle=0.0
 		if clock>=next_tick:
 			tick.pitch_scale=randf_range(.85,1.35)+clampf(stroke_speed/80.0,0,.25)
-			tick.volume_db=-15+minf(popped,6)*1.2
+			tick.volume_db=-23+minf(popped,6)*1.2
 			tick.play()
 			next_tick=clock+.028
 		if clock>=next_scrape:
 			sound.stream=SCRAPE
 			sound.pitch_scale=randf_range(.95,1.2)
-			sound.volume_db=-19+clampf(stroke_speed/8.0,0,5)
+			sound.volume_db=-25+clampf(stroke_speed/8.0,0,5)
 			sound.play()
 			next_scrape=clock+.11
 	else: flecks.emitting=false
@@ -647,8 +647,8 @@ func scrape(hit: Vector3, moved: float, pos: Vector2) -> void:
 		dragging=false
 		set_glow(false)
 		sound.stream=CHIME
-		sound.pitch_scale=1.15
-		sound.volume_db=-10
+		sound.pitch_scale=.93
+		sound.volume_db=-16
 		sound.play()
 		message="Scaled clean!"
 		# A moment to watch the last scales land before the knife turns to the cuts.
@@ -674,7 +674,7 @@ func slice(pos: Vector2) -> void:
 		cut_done[current_cut]=true
 		sound.stream=SLICE
 		sound.pitch_scale=randf_range(.95,1.08)
-		sound.volume_db=-6
+		sound.volume_db=-15
 		sound.play()
 		spread_pieces()
 		covered.fill(false)
