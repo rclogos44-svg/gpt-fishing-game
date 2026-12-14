@@ -260,7 +260,7 @@ func add_folk() -> void:
 		[preload("res://assets/folk_lady.glb"), Vector3(-14, 1.8, 41.6), 0.0, Vector2(-26, 2)],
 		[preload("res://assets/folk_gentleman.glb"), Vector3(14, 1.8, 43.2), 0.0, Vector2(4, 30)],
 		[preload("res://assets/folk_child.glb"), Map.spot("beach") + Vector3(1.5, 0, 2.0), -1.2, null],
-		[preload("res://assets/folk_baker.glb"), Vector3(30.5, 1.75, 31.2), -.4, null],
+		[preload("res://assets/folk_baker.glb"), Vector3(26, Map.ground(26, 36.45), 36.45), -.18, null],
 	]
 	for p in people:
 		var person: Node3D = (p[0] as PackedScene).instantiate()

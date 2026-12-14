@@ -183,7 +183,7 @@ const FOLK := [
 	{"who": 1, "name": "Old Tom", "level": 1, "wants": 11, "gift": "lure:4",
 		"hello": "Been fishing this jetty sixty years.", "hungry": "I'd not say no to something hot from a pan.",
 		"ask": "Bring me a red gurnard, would you? They walk the sand off the beach.", "after": "That pearl spoon was my best. Look after it."},
-	{"who": 5, "name": "Bea the baker", "level": 2, "wants": 23, "gift": "lure:5",
+	{"who": 5, "name": "Bea the baker", "location": "Between Pet Shop and Boat Shop", "level": 2, "wants": 23, "gift": "lure:5",
 		"hello": "Bread's still warm, love.", "hungry": "I bake all day and never cook fish. Have you got some?",
 		"ask": "I'd love a striped perch from the pond or the creek.", "after": "The glimmer fly shines best after dark."},
 	{"who": 2, "name": "Mrs Marlow", "level": 3, "wants": 2, "gift": "lure:6",
@@ -545,7 +545,7 @@ func next_goal() -> Array:
 	for i in FOLK.size():
 		var f: Dictionary = FOLK[i]
 		if favours[i] == 1 and in_cooler(f.wants):
-			return ["Visit " + f.name, "Bring the " + Catalog.NAMES[f.wants].to_lower()]
+			return ["Visit " + f.name, f.get("location", "Bring the " + Catalog.NAMES[f.wants].to_lower())]
 	if cooler_full(): return ["Sell your catch", "Fish House on the wharf"]
 	for i in FOLK.size():
 		if favours[i] == 1:
@@ -554,7 +554,7 @@ func next_goal() -> Array:
 	for i in FOLK.size():
 		var f: Dictionary = FOLK[i]
 		if favours[i] != 0 or level() < f.level: continue
-		if not dishes.is_empty(): return ["Feed " + f.name, "By the jetty" if i == 0 else "Look for the gold !"]
+		if not dishes.is_empty(): return ["Feed " + f.name, f.get("location", "By the jetty" if i == 0 else "Look for the gold !")]
 		if cooler_load() > 0: return ["Cook a fish", "Grill beside your shack"]
 		return ["Catch your first fish" if counts.max() == 0 else "Catch a fish for " + f.name, "Cast from the jetty or boat"]
 	if level() < FOLK.size():

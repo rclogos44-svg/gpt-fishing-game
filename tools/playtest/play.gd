@@ -90,7 +90,7 @@ func run() -> void:
 	await key(KEY_ENTER)
 	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
-	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch"]:
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
 	# Let the mixer release active streams before shutting the test tree down.
@@ -748,3 +748,27 @@ func touch() -> void:
 		await wait(.6)
 		check(not game.running and game.run_amount < .1, "with Sprint off, a fully pushed stick should walk")
 		Input.action_release("ui_left")
+
+func bea() -> void:
+	game.xp = game.LEVEL_XP[1]
+	game.favours[0] = 2
+	game.dishes = [3]
+	game.hold[23] = 1
+	game.hud.panel = ""
+	game.card_item = ""
+	var baker: Node3D = game.world.folk[game.FOLK[1].who][0]
+	var at := baker.position
+	check(game.Map.ground(at.x, at.z) > 0, "Bea must stand on accessible ground")
+	await place(Vector3(26, 0, 41), PI)
+	for i in 15:
+		check(game.stride(Vector3(0, 0, -.2)), "walk from the wharf to Bea")
+	game.ui_tick = 0
+	await frames(15)
+	check(game.favour_marks[1].visible and game.next_goal()[1].contains("Boat Shop"), "show Bea's location and gold marker")
+	await shot("bea")
+	await key(KEY_E)
+	check(game.card_item == "folk:1", "E near Bea should open her card")
+	await click(game.hud.card_button.get_center())
+	check(game.favours[1] == 1 and game.next_goal()[1].contains("Boat Shop"), "Bea should accept a meal and show the return location")
+	await click(game.hud.card_button.get_center())
+	check(game.favours[1] == 2 and game.lures_owned[5], "Bea should trade a striped perch for the Glimmer fly")
