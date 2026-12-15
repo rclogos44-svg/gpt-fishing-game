@@ -7,24 +7,6 @@ uniform vec2 heading;
 uniform float speed;
 uniform vec2 float_xz;
 uniform float float_active;
-uniform vec4 impulses[10];
-// Two expanding crests and a trailing trough, in world coordinates.
-float disturbance(vec2 pos){
-	float h=0.;
-	for(int i=0;i<10;i++){
-		vec4 wave=impulses[i];
-		if(wave.w<=0.) continue;
-		vec2 delta=pos-wave.xy;
-		float d2=dot(delta,delta);
-		if(d2>14.) continue;
-		float front=sqrt(d2)-wave.z*(1.45+.49*wave.w);
-		float edge=1.-smoothstep(.015,.119,abs(front));
-		float hollow=1.-smoothstep(.0,.14,abs(front+.14));
-		float echo=1.-smoothstep(.0,.08,abs(front+.32));
-		h+=(edge-.53*hollow+.48*echo)*wave.w*(1.-smoothstep(.0,1.65,wave.z));
-	}
-	return clamp(h,-.8,1.);
-}
 // The sea bed's depth round the island (0 at the shore, 1 at 16 deep or more), and the patch of world it covers.
 uniform sampler2D depth_map : filter_linear, repeat_disable;
 uniform vec4 depth_rect = vec4(-126.,-102.,252.,204.);
@@ -68,8 +50,7 @@ void fragment(){
 	sea=mix(sea,vec3(.42,.83,.72),shallows*.78);
 	float sky=0.;
 	sea=mix(sea,vec3(.54,.73,.74),sky*.67);
-	float pulse=far_view<26.?disturbance(p):0.;
-	vec3 below=texture(scene,clamp(SCREEN_UV+vec2(.004,.011)*pulse+vec2(longwave-.5,small-.5)*vec2(.016,.004)*calm,vec2(.001),vec2(.999))).rgb;
+	vec3 below=texture(scene,clamp(SCREEN_UV+vec2(longwave-.5,small-.5)*vec2(.016,.004)*calm,vec2(.001),vec2(.999))).rgb;
 	float school=9.;
 	sea=mix(below,sea,mix(.44,.78,smoothstep(1.5,3.4,school))+.035*small);
 	vec3 pool=mix(vec3(.18,.53,.54),vec3(.32,.69,.64),swell);
@@ -93,8 +74,6 @@ void fragment(){
 	float fd=distance(p,float_xz);
 	ripple+=float_active*(1.-smoothstep(.016,.079,abs(fract(fd*1.9-t*.83)-.5)))*(1.-smoothstep(.22,1.05,fd));
 	sea=mix(sea,vec3(.80,.94,.84),clamp(ripple*.60,0.,.83));
-	sea=mix(sea,vec3(.81,1.,.95),max(pulse,0.)*(.56+.32*small));
-	sea*=1.+min(0.,pulse)*.42;
 	float trough=sin(q.y*2.16+q.x*.52+t*.83+longwave*2.3);
 	sea*=1.+.047*trough*calm;
 	float shadow=1.-smoothstep(.65,1.23,length(vec2(dot(rel-vec2(.22,.10),heading)/2.05,dot(rel-vec2(.22,.10),vec2(-heading.y,heading.x))/.84)));

@@ -92,10 +92,6 @@ var deck_pos := Vector2.ZERO
 var swim := 0.
 var depth := 0.
 var stroke := 0.
-var water_motion := preload("res://water_motion.gd").new()
-var heel := 0.
-var pitch := 0.
-var stern_speed := 0.
 var inside := ""
 var through_door := false
 var doorway_fade := ColorRect.new()
@@ -328,7 +324,6 @@ func _ready() -> void:
 	camera.near = .1
 	# Your boat and you sitting in it; you on foot.
 	add_child(boat)
-	add_child(water_motion)
 	boat.add_child(angler)
 	angler.add_child(world.painted(preload("res://assets/angler.glb")))
 	angler.scale = Vector3.ONE * .70
@@ -1879,8 +1874,6 @@ func advance_transfer(dt: float) -> void:
 		land_crouch = .85
 	elif splash:
 		sea_swim = true
-		water_motion.burst(Vector3(at.x,0,at.z),1.55,24)
-		water_motion.wet = true
 		sound(SPLASH,-8)
 	else:
 		land_crouch = 1.
@@ -2035,8 +2028,6 @@ func animate_gait(dt: float) -> void:
 	var moved := feet.distance_to(last_feet)
 	last_feet = feet
 	if moved > 1.5 or not (walking or on_deck): moved = 0.0
-	if depth > .03 and not water_motion.wet: sound(SPLASH,-17)
-	water_motion.trail(walker.position+Vector3.UP*depth,walker.basis.z.normalized(),moved,depth>.55,depth)
 	var going := strolling and moved > .0004 and not airborne
 	walk_amount = move_toward(walk_amount, 1.0 if going else 0.0, dt * (8.0 if going else 5.0))
 	run_amount = move_toward(run_amount, 1.0 if running and going else 0.0, dt * 4.0)
@@ -2173,7 +2164,6 @@ func land_catch() -> void:
 				break
 		land_at.y += .105
 	land_from = prize.global_position
-	water_motion.burst(land_from+Vector3.UP*.25,.87,10)
 	save_game()
 
 func finish(message: String) -> void:
@@ -2237,13 +2227,9 @@ func _physics_process(dt: float) -> void:
 	var tap := taps
 	taps = false
 	var holding := (Input.is_action_pressed("ui_select") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) and hud.panel == ""
-	var old_boat := boat.position
-	var heading_before := boat.rotation.y
-	var bow := boat.global_basis.x
-	var swell_phase := boat.position.x*.85+boat.position.z*.76+clock*.95
-	boat.position.y = .028*sin(swell_phase)+.018*sin(boat.position.z*1.18-clock*1.28)
-	boat.rotation.z = pitch + .021*cos(swell_phase)*(.85*bow.x+.76*bow.z)
-	boat.rotation.x = heel + .021*sin(clock*1.9+.3)
+	boat.position.y = .045 * sin(clock * 1.8)
+	boat.rotation.z = .021 * sin(clock * 1.5)
+	boat.rotation.x = .032 * sin(clock * 1.9 + .3)
 	if transfer != Transfer.NONE: advance_transfer(dt)
 	elif on_deck: deck_walk(dt)
 	update_depth(dt)
@@ -2284,7 +2270,6 @@ func _physics_process(dt: float) -> void:
 			float_body.position = cast_from.lerp(cast_at, t) + Vector3.UP * sin(t * PI) * 2.05
 			if timer <= 0:
 				phase = Phase.WAIT
-				water_motion.burst(cast_at,1.,14)
 				sound(SPLASH, -6)
 				timer = randf_range(1.4, 3.2)
 		Phase.WAIT:
@@ -2292,7 +2277,6 @@ func _physics_process(dt: float) -> void:
 			if movement().length() > .3: finish("Reeled in")
 			elif timer <= 0:
 				phase = Phase.BITE
-				water_motion.burst(cast_at,.57,5)
 				sound(NIBBLE, -9)
 				timer = 3.5
 		Phase.BITE:
@@ -2342,19 +2326,10 @@ func _physics_process(dt: float) -> void:
 		line_mesh.show()
 		draw_cord(line_mesh, actor().to_global(tip), actor().to_global(tip + Vector3(.02, -.46, .02)), Vector3.RIGHT * .018, .009)
 	sync_hands()
-	var travel := Vector2(boat.position.x-old_boat.x,boat.position.z-old_boat.z).length()
-	var underway := travel > .001 and travel < .5 and not launching
-	var rush := minf(1.,travel/(dt*5.)) if underway else 0.
-	var turn := wrapf(boat.rotation.y-heading_before,-PI,PI)/dt
-	heel = lerpf(heel,clampf(turn*.022*rush,-.11,.11),1.-exp(-dt*5.))
-	pitch = lerpf(pitch,.044*rush + .055*(rush-stern_speed),1.-exp(-dt*4.))
-	stern_speed = lerpf(stern_speed,rush,1.-exp(-dt*3.))
-	if underway: water_motion.wake(boat,travel,rush)
-	water_motion.advance(dt,world.tide)
 	world.tide.set_shader_parameter("boat_xz", Vector2(boat.position.x, boat.position.z))
 	world.tide.set_shader_parameter("heading", Vector2(cos(boat.rotation.y), -sin(boat.rotation.y)))
-	world.tide.set_shader_parameter("speed", stern_speed)
-	world.tide.set_shader_parameter("float_active", float(phase in [Phase.WAIT,Phase.BITE,Phase.REEL]))
+	world.tide.set_shader_parameter("speed", speed)
+	world.tide.set_shader_parameter("float_active", float(float_body.visible))
 	world.tide.set_shader_parameter("float_xz", Vector2(float_body.position.x, float_body.position.z))
 	update_camera(dt)
 
