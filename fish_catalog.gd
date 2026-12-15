@@ -64,7 +64,7 @@ const WATERS = [
 ]
 const FRESH = ["creek", "pond"]
 # How common each one is, before where you fish and what's on the line.
-const BASE = [26,12,5,25,11,4,2,1, 4,3,5,10,2.5,9,2,1.5,2,.8,.35,.5, .4,.4, 24,14,7,3,6,2.5,1.2, 7,3.5,2.4,.68]
+const BASE = [26,12,5,25,11,4,2,1, 4,3,5,10,2.5,9,2,1.65,2,.8,.35,.5, .4,.4, 24,14,7,3,6,2.5,1.2, 7,3.5,2.4,.68]
 const HINTS = [
 	"Swims in shoals in the harbour. Likes anything shiny.",
 	"Hides among the rocks on the point. Try a fly or a soft crab.",
