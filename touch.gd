@@ -72,8 +72,10 @@ func layout() -> Array:
 	if main == "Dock":
 		out.append(["r","Walk deck",Rect2(right-146,y-56,146,56)])
 	var playing: bool = not game.cleaning.active and hud.panel == "" and hud.card.is_empty()
-	if playing and game.walking and game.inside == "" and game.phase == game.Phase.SAIL:
-		if game.depth < .55: out.append(["space", "Jump", Rect2(right - 130, y - 52, 130, 52)])
+	if playing and game.on_deck and main == "Steer":
+		out.append(["space","Jump off",Rect2(right-146,y-56,146,56)])
+	if playing and game.walking and game.inside == "" and game.phase == game.Phase.SAIL and not game.airborne:
+		if game.can_jump(): out.append(["space", "Jump aboard" if main == "Board" else "Jump", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62
 		out.append(["sprint", "Sprint: ON" if game.sprint_on else "Sprint", Rect2(right - 130, y - 52, 130, 52)])
 		y -= 62

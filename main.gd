@@ -80,6 +80,14 @@ var mat_cache: Dictionary
 var phase := Phase.SAIL
 var walking := true
 var on_deck := false
+var sea_swim := false
+enum Transfer { NONE, OVERBOARD, ABOARD, ASHORE }
+var transfer := Transfer.NONE
+var transfer_start := Vector3.ZERO
+var transfer_end := Vector3.ZERO
+var transfer_time := 0.
+var transfer_duration := 0.
+var view_blend := 0.
 var deck_pos := Vector2.ZERO
 var swim := 0.
 var depth := 0.
@@ -493,6 +501,10 @@ func load_game() -> void:
 	var afloat: bool = logbook.get_value("island", "afloat", false)
 	if afloat:
 		set_walking(false, feet)
+	elif logbook.get_value("island","swimming",false) and sea_footing(feet) > -2.:
+		set_walking(true,Vector3(feet.x,sea_footing(feet),feet.z))
+		sea_swim = true
+		walker.rotation.y = logbook.get_value("island","facing", PI)
 	else:
 		if Map.ground(feet.x, feet.z) < 0: feet = Map.spot("start")
 		set_walking(true, Vector3(feet.x, Map.ground(feet.x, feet.z), feet.z))
@@ -543,7 +555,7 @@ func save_game() -> void:
 	if inside != "": feet = Map.spot(inside + "_door")
 	var state := {"music": music_on, "coins": money, "cooler_tier": cooler_tier, "time": day_minutes, "lures_owned": lures_owned, "colours_owned": colours_owned, "boats_owned": boats_owned,
 		"lure": lure, "colour": colour, "boat_kind": boat_kind, "boat": boat.position, "heading": boat.rotation.y, "feet": feet,
-		"facing": walker.rotation.y, "afloat": not walking, "slot": active_slot if active_slot < 2 else Slot.ROD,
+		"facing": walker.rotation.y, "afloat": not walking or transfer != Transfer.NONE, "swimming": sea_swim, "slot": active_slot if active_slot < 2 else Slot.ROD,
 		"xp": xp, "dishes": dishes, "favours": favours, "charms_owned": charms_owned, "charm": charm,
 		"supper": supper, "portions": portions, "built": built.keys(), "tank": tank_fish, "tank_weights": tank_weights, "catches": catches}
 	for key in state: logbook.set_value("island", key, state[key])
@@ -562,7 +574,7 @@ func set_cooler(tier: int) -> void:
 	boat.add_child(boat_cooler)
 	boat_cooler.position = Vector3(-.91, .225, -.42 + .025*tier)
 	boat_cooler.scale = Vector3(1.+.09*tier, 1.+.16*tier, 1.+.06*tier)
-	boat_cooler.visible = not walking
+	boat_cooler.visible = not walking or sea_swim
 
 func cooler_load() -> int:
 	var total := 0
@@ -978,6 +990,8 @@ func pay(cost: int) -> bool:
 func set_walking(value: bool, feet: Vector3) -> void:
 	put_away()
 	on_deck = false
+	sea_swim = false
+	transfer = Transfer.NONE
 	depth = 0
 	swim = 0
 	step_lift = 0
@@ -1024,8 +1038,12 @@ func e_action() -> Array:
 		if boat.position.distance_to(Map.LIGHT_BERTH) < 5.: return ["Dock", "light_dock"]
 		if near_berth(): return ["Dock", "dock"]
 		return ["Walk deck", "deck"]
+	if sea_swim:
+		if close_to_hull(): return ["Climb aboard","climb"]
+		return []
 	if walker.position.distance_to(Map.KEEPER) < 2.35: return ["Talk to Finn", "keeper"]
 	if near_jetty_board(): return ["Board", "board"]
+	if close_to_hull(): return ["Jump aboard","climb"]
 	for name in ["shack", "lures", "clothes", "pets", "boats"]:
 		if walker.position.distance_to(Map.spot(name + "_door")) < 1.6: return ["Go in", "enter:" + name]
 	if walker.position.distance_to(world.grill_spot()) < 1.6: return ["Cook", "stove"]
@@ -1061,6 +1079,7 @@ func interact() -> void:
 			bedside = walker.position
 			sleep_time = 4.0
 		"deck": leave_helm()
+		"climb": jump_aboard()
 		"helm":
 			set_walking(false,walker.position)
 		"light_dock":
@@ -1617,8 +1636,9 @@ func update_camera(dt: float) -> void:
 	# The whole rig turns about your head, so tilting the view never drops you to the bottom of the screen
 	# (behind the hotbar) or lifts the camera high overhead: you stay about two thirds of the way down.
 	var head := Vector3(0, 1.35, 0)
-	var offset := ((WALK_VIEW if walking else BOAT_VIEW) - head) * camera_distance
-	var ahead := (WALK_AIM if walking else BOAT_AIM) - head
+	view_blend = move_toward(view_blend, 1. if not walking or sea_swim else 0., dt*2.5)
+	var offset := (WALK_VIEW.lerp(BOAT_VIEW,view_blend) - head) * camera_distance
+	var ahead := WALK_AIM.lerp(BOAT_AIM,view_blend) - head
 	var eye := frame + head + offset.rotated(Vector3.RIGHT, view_pitch).rotated(Vector3.UP, view_yaw)
 	var aim := frame + head + ahead.rotated(Vector3.RIGHT, view_pitch).rotated(Vector3.UP, view_yaw)
 	if through_door: eye = (frame + Vector3(0, 1.15, 0)).lerp(eye, camera_pull)
@@ -1626,7 +1646,7 @@ func update_camera(dt: float) -> void:
 	eye.y = maxf(eye.y, .6)
 	# On the water the cliff height is the ground ABOVE the cavern.
 	# The camera probe already keeps the lens off its walls and ceiling.
-	if inside == "" and (walking or not Map.in_cave(eye.x,eye.z,1.0)):
+	if inside == "" and ((walking and not sea_swim) or not Map.in_cave(eye.x,eye.z,1.0)):
 		eye.y = maxf(eye.y, Map.terrain(eye.x, eye.z) + .45)
 	camera.position = eye
 	camera.look_at(aim)
@@ -1650,7 +1670,7 @@ func _input(event: InputEvent) -> void:
 			hud.queue_redraw()
 			get_viewport().set_input_as_handled()
 		return
-	if launching or through_door: return
+	if launching or through_door or transfer != Transfer.NONE: return
 	if grill_fish >= 0:
 		grill.handle(event)
 		return
@@ -1725,8 +1745,11 @@ func _input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP: camera_distance = maxf(.7, camera_distance - .08)
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN: camera_distance = minf(1.45, camera_distance + .08)
 	if event is InputEventKey and event.keycode == KEY_SPACE and event.pressed and not event.echo:
-		if walking and phase == Phase.SAIL and hud.panel == "":
-			if can_jump(): jump()
+		if phase == Phase.SAIL and hud.panel == "" and (walking or on_deck):
+			if airborne or card_item != "" or sleep_time > 0: return
+			if on_deck: jump_off()
+			elif inside == "" and (close_to_hull() or near_jetty_board()): jump_aboard()
+			elif can_jump(): jump()
 		elif phase != Phase.SAIL or not walking:
 			if not walking and phase == Phase.SAIL and active_slot != Slot.ROD: pick_slot(Slot.ROD)
 			else: taps = true
@@ -1754,6 +1777,116 @@ func movement() -> Vector2:
 	axis += Vector2(int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A)), int(Input.is_key_pressed(KEY_S)) - int(Input.is_key_pressed(KEY_W)))
 	return axis.limit_length().rotated(0.0 if inside != "" else -view_yaw)
 
+# The swimmer's feet sit below sea level. Keep this separate from Map.ground,
+# where a negative height means an impassable patch of land.
+func sea_footing(p: Vector3) -> float:
+	if absf(p.x)>118. or absf(p.z)>96.: return -100.
+	for d in Map.decks:
+		if p.x>d[0]-.26 and p.x<d[2]+.26 and p.z>d[1]-.26 and p.z<d[3]+.26: return -100.
+	if Map.in_cave(p.x,p.z,-.58,1.65): return -.86
+	if Map.in_cave(p.x,p.z,.4) or Map.deck_at(p.x,p.z)>-50: return -100.
+	var h := Map.terrain(p.x,p.z)
+	if h > .06 or Map.fresh_level(p.x,p.z) > .3 or Map.blocked(p.x,p.z,h): return -100.
+	return maxf(-.86,h)
+
+func hull_distance(p: Vector3) -> float:
+	var q := (p-boat.position).rotated(Vector3.UP,-boat.rotation.y)
+	var bow: float = [2.34,2.76,3.09][boat_kind]
+	var end := clampf(q.x,-1.56,bow-.94)
+	return Vector2(q.x-end,q.z).length()
+
+func close_to_hull() -> bool:
+	if not walking or inside != "" or absf(walker.position.y)>2.15: return false
+	# Board over a side rail, clear of the motor, cabin and bowsprit.
+	var local := (walker.position-boat.position).rotated(Vector3.UP,-boat.rotation.y)
+	return absf(local.x)<1.88 and absf(local.z)>.85 and hull_distance(walker.position)<2.38
+
+func begin_transfer(kind: Transfer, destination: Vector3) -> void:
+	put_away()
+	transfer = kind
+	transfer_start = walker.position
+	transfer_end = destination
+	transfer_time = 0.
+	transfer_duration = clampf(.53+.065*destination.distance_to(transfer_start),.6,.9)
+	airborne = true
+	strolling = false
+	taps = false
+	aimed = false
+	step_lift = 0.
+	land_crouch = 0.
+	walker.rotation.y = atan2(destination.x-transfer_start.x,destination.z-transfer_start.z)
+	ui_tick = 0.
+
+func jump_aboard() -> void:
+	# Aim at the open footwell beside the middle bench, clear of the cooler.
+	var local := boat.to_local(walker.position)
+	deck_pos = Vector2(-.32, .32 if local.z >= 0 else -.32)
+	begin_transfer(Transfer.ABOARD,boat.to_global(Vector3(deck_pos.x,.24,deck_pos.y)))
+
+func jump_off() -> void:
+	var axis := movement().rotated(boat.rotation.y)
+	var side := 1. if deck_pos.y >= 0 else -1.
+	if absf(axis.y) > .15: side = signf(axis.y)
+	# A deliberate jump towards a close pier lands on its planks. At rest,
+	# look for open water on the nearest side, then try the other rail.
+	for rail in [side,-side]:
+		var across := Vector3.BACK.rotated(Vector3.UP,boat.rotation.y)*float(rail)
+		var along := Vector3.RIGHT.rotated(Vector3.UP,boat.rotation.y)
+		var start := boat.position + along*deck_pos.x
+		if rail == side and absf(axis.y) > .15:
+			for reach in [1.6,2.1,2.6,3.1]:
+				var step: Vector3 = start + across*reach
+				var y := Map.deck_at(step.x,step.z)
+				var edge := step-across*.28
+				if y < -50 and not Map.in_cave(step.x,step.z,1.):
+					y = Map.ground(step.x,step.z)
+					if y > 1.65 or Map.ground(edge.x,edge.z) < 0.: continue
+				elif Map.deck_at(edge.x,edge.z) < .1: continue
+				if y > .1 and not Map.blocked(step.x,step.z,y):
+					step.y = y
+					begin_transfer(Transfer.ASHORE,step)
+					return
+		for reach in [2.15,1.78,1.42]:
+			var p: Vector3 = start + across*reach + along*axis.x*.48
+			var floor_y := sea_footing(p)
+			if floor_y > -2. and floor_y < -.25 and Map.clear_line(walker.position,p):
+				p.y = floor_y
+				begin_transfer(Transfer.OVERBOARD,p)
+				return
+	toast("Move the boat into open water")
+
+func advance_transfer(dt: float) -> void:
+	transfer_time += dt
+	var t := minf(1.,transfer_time/transfer_duration)
+	var boarding := transfer == Transfer.ABOARD
+	if boarding: transfer_end = boat.to_global(Vector3(deck_pos.x,.24,deck_pos.y))
+	var rise := (boarding and sea_swim) or transfer == Transfer.ASHORE
+	var travel := smoothstep(.24,1.,t) if rise else smoothstep(0.,.94,t)
+	walker.position = transfer_start.lerp(transfer_end,travel)
+	# Lift past the gunwale before crossing it. Gravity accelerates the descent.
+	var arc := 4.*t*(1.-t)
+	jump_h = arc*(1.51 if rise else 1.26)
+	walker.position.y = lerpf(transfer_start.y,transfer_end.y,t)+jump_h
+	if t < 1.: return
+	var splash := transfer == Transfer.OVERBOARD
+	var at := transfer_end
+	set_walking(not boarding,at)
+	if boarding:
+		on_deck = true
+		angler.hide()
+		walker.show()
+		rod.reparent(walker,false)
+		land_crouch = .85
+	elif splash:
+		sea_swim = true
+		water_motion.burst(Vector3(at.x,0,at.z),1.55,24)
+		water_motion.wet = true
+		sound(SPLASH,-8)
+	else:
+		land_crouch = 1.
+	ui_tick = 0.
+	save_game()
+
 func deck_walk(dt: float) -> void:
 	var axis := movement() if phase == Phase.SAIL else Vector2.ZERO
 	var before := deck_pos
@@ -1777,7 +1910,9 @@ func deck_walk(dt: float) -> void:
 func update_depth(dt: float) -> void:
 	var p := walker.position
 	depth = 0.
-	if walking and inside == "" and not airborne and not Map.on_bridge(p.x,p.z):
+	if sea_swim and not airborne:
+		depth = maxf(0.,-p.y)
+	elif walking and inside == "" and not airborne and not Map.on_bridge(p.x,p.z):
 		var level := Map.fresh_level(p.x,p.z)
 		depth = maxf(0.,level-p.y)
 	if carrying() and (depth > .55 or sleep_time > 0 or through_door or launching): put_away()
@@ -1832,6 +1967,20 @@ func stride(delta: Vector3) -> bool:
 	# The grill by the shack is solid.
 	var hearth := world.grill_spot()
 	if Vector2(p.x - hearth.x, p.z - hearth.z).length() < .75 and Vector2(p.x - hearth.x, p.z - hearth.z).length() < Vector2(walker.position.x - hearth.x, walker.position.z - hearth.z).length(): return false
+	if sea_swim or (not airborne and walker.position.y < .5 and Map.deck_at(walker.position.x,walker.position.z)<-50):
+		var sea_y := sea_footing(p)
+		if sea_y > -2.:
+			if hull_distance(p) < 1.15: return false
+			sea_swim = true
+			walker.position = Vector3(p.x,sea_y,p.z)
+			return true
+		if sea_swim:
+			if Map.deck_at(p.x,p.z)>-50 or Map.in_cave(p.x,p.z,1.): return false
+			var bank := Map.ground(p.x,p.z)
+			if bank < 0 or bank-walker.position.y>STEP_UP: return false
+			sea_swim = false
+			walker.position = Vector3(p.x,bank,p.z)
+			return true
 	var y := Map.ground(p.x, p.z)
 	if y < 0:
 		var past: Vector3 = p + delta.normalized() * .22
@@ -1853,7 +2002,7 @@ func stride(delta: Vector3) -> bool:
 	return true
 
 func can_jump() -> bool:
-	return walking and depth < .55 and inside == "" and not airborne and phase == Phase.SAIL and not through_door and not cleaning.active and sleep_time <= 0 and hud.panel == "" and card_item == ""
+	return walking and not sea_swim and depth < .55 and inside == "" and not airborne and phase == Phase.SAIL and not through_door and not cleaning.active and sleep_time <= 0 and hud.panel == "" and card_item == ""
 
 func jump() -> void:
 	airborne = true
@@ -2095,7 +2244,8 @@ func _physics_process(dt: float) -> void:
 	boat.position.y = .028*sin(swell_phase)+.018*sin(boat.position.z*1.18-clock*1.28)
 	boat.rotation.z = pitch + .021*cos(swell_phase)*(.85*bow.x+.76*bow.z)
 	boat.rotation.x = heel + .021*sin(clock*1.9+.3)
-	if on_deck: deck_walk(dt)
+	if transfer != Transfer.NONE: advance_transfer(dt)
+	elif on_deck: deck_walk(dt)
 	update_depth(dt)
 	angler.rotation.x = .025 * sin(clock * 1.9) - (.07 if phase == Phase.REEL else 0.0)
 	tip = Vector3(.85, 2.18, 1.52) if walking or on_deck else Vector3(1.48, 1.85, .90)
@@ -2118,11 +2268,12 @@ func _physics_process(dt: float) -> void:
 	var free := hud.panel == "" and card_item == "" and inside == "" and not through_door and not launching
 	match phase:
 		Phase.SAIL:
-			if walking:
-				walk(dt)
-				fly(dt)
-				ease_steps(dt)
-			elif not launching and not on_deck: navigate(dt)
+			if transfer == Transfer.NONE:
+				if walking:
+					walk(dt)
+					fly(dt)
+					ease_steps(dt)
+				elif not launching and not on_deck: navigate(dt)
 			if tap and free and active_slot == Slot.ROD and not airborne and depth < .55:
 				var point: Variant = cast_spot()
 				if point != null: start_cast(point)
@@ -2211,12 +2362,12 @@ func _physics_process(dt: float) -> void:
 func sync_hands() -> void:
 	var fishing := phase in [Phase.CAST, Phase.WAIT, Phase.BITE, Phase.REEL, Phase.LANDED]
 	var rod_out := inside == "" and not through_door and sleep_time <= 0 and not launching and (fishing or (active_slot == Slot.ROD and phase == Phase.SAIL))
-	rod_out = rod_out and depth < .55 and not carrying()
+	rod_out = rod_out and transfer == Transfer.NONE and depth < .55 and not carrying()
 	rod.visible = rod_out
 	walker.visible = (walking or on_deck) and not launching
 	if not rod_out: line_mesh.hide()
 	carried_cooler.visible = false
-	boat_cooler.visible = not walking
+	boat_cooler.visible = not walking or sea_swim
 
 func animate_sleep(dt: float) -> void:
 	if sleep_time <= 0: return

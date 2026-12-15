@@ -90,7 +90,7 @@ func run() -> void:
 	await key(KEY_ENTER)
 	check(game.next_goal()[0] == "Catch your first fish", "guide should start with fishing")
 	check(not game.hud.title_open, "Play should close the title")
-	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse", "coolers", "cavern", "waterplay", "catch_slots"]:
+	for part in ["views", "walking", "hotbar", "fishing", "shops", "shack", "bench", "boat", "touch", "bea", "favorites", "lighthouse", "coolers", "cavern", "waterplay", "catch_slots", "overboard"]:
 		if only.size() > 0 and not only.has(part): continue
 		await call(part)
 	# Let the mixer release active streams before shutting the test tree down.
@@ -282,7 +282,9 @@ func fishing() -> void:
 	game.finish("")
 	var pond_kinds := {}
 	var creek_kinds := {}
-	for i in 400:
+	# Use a reproducible sample large enough to include rare pike.
+	seed(22189)
+	for i in 2400:
 		pond_kinds[game.Catalog.roll("pond", false, i % 4, 0)] = true
 		creek_kinds[game.Catalog.roll("creek", false, i % 4, 0)] = true
 	check(pond_kinds.keys().all(func(k): return k >= 22) and creek_kinds.keys().all(func(k): return k >= 22), "fresh water should give only freshwater fish")
@@ -1147,7 +1149,7 @@ func waterplay() -> void:
 		await hold_key("ui_left",1.4)
 		await hold_key("ui_up",.7)
 		check(game.deck_pos.y >= .085,"cooler stays clear %d" % id)
-		await key(KEY_SPACE)
+		await click(screen(game.boat.position + Vector3(0,0,-4)))
 		check(game.phase == game.Phase.CAST and game.rod.get_parent()==game.walker,"cast on deck")
 		await wait(.88)
 		check(game.phase == game.Phase.WAIT,"deck cast reaches water")
@@ -1205,3 +1207,91 @@ func catch_slots() -> void:
 	game.save_game()
 	game.load_game()
 	check(game.catches[0].form==1 and game.catches[0].star and is_equal_approx(game.catches[0].kg,1.4),"cleaning preserves catch identity")
+
+func overboard() -> void:
+	game.finish("")
+	game.card_item = ""
+	game.hud.panel = ""
+	game.active_slot = game.Slot.ROD
+	game.view_yaw = 0
+	game.view_pitch = -.1
+	game.day_minutes = 630
+	game.camera_distance = .85
+	game.touch.shown = false
+	game.hud.touch_mode = false
+	for id in 3:
+		game.set_boat(id)
+		game.boat.position = Vector3(8,0,74)
+		game.boat.rotation.y = 0
+		game.frame = game.boat.position
+		game.set_walking(false,game.walker.position)
+		await key(KEY_E)
+		await wait(.3)
+		check(game.touch.layout().any(func(b):return b[1]=="Jump off"),"touch jump is available")
+		if id==0: await shot("jump_prompt")
+		if id==1:
+			game.touch.send_key("space")
+			await frames(3)
+		else: await key(KEY_SPACE)
+		await wait(.19)
+		check(game.airborne and game.phase==game.Phase.SAIL and not game.rod.visible,"jump clears rail %d" % id)
+		if id==0: await shot("jump_rail")
+		await key(KEY_E)
+		await wait(.41)
+		if id==0: await shot("jump_splash")
+		await wait(.4)
+		check(game.sea_swim and game.swim>.9 and not game.airborne and game.e_action()[1]=="climb","water entry beside boat %d" % id)
+		if id==0:
+			await shot("jump_swim")
+			game.save_game()
+			game.load_game()
+			await wait(.3)
+			check(game.sea_swim and game.close_to_hull(),"restore swimmer with boat")
+		await hold_key("ui_down",1.35)
+		check(game.e_action().is_empty(),"cannot climb from far away")
+		await hold_key("ui_up",3.)
+		check(game.hull_distance(game.walker.position)>=1.14 and game.close_to_hull(),"hull blocks swimming %d" % id)
+		await key(KEY_SPACE if id==1 else KEY_E)
+		await wait(.24)
+		if id==0: await shot("jump_back")
+		await wait(.8)
+		check(game.on_deck and not game.walking and not game.sea_swim and game.rod.get_parent()==game.walker,"back on deck %d" % id)
+		await key(KEY_E)
+		await hold_key("ui_right",.45)
+		check(game.boat.position.x>8.2 and game.angler.visible,"drive after climbing back")
+	for lighthouse in [false,true]:
+		var dock: Vector3 = game.Map.LIGHT_BOARD if lighthouse else game.Map.spot("jetty_board")
+		game.boat.position = game.Map.LIGHT_BERTH if lighthouse else game.Map.spot("boat_berth")
+		game.boat.rotation.y = -PI/2 if lighthouse else PI/2
+		await place(dock,PI/2)
+		await key(KEY_SPACE)
+		await wait(1.)
+		check(game.on_deck,"jump from jetty to deck")
+		Input.action_press("ui_left")
+		await key(KEY_SPACE)
+		Input.action_release("ui_left")
+		await wait(1.)
+		check(game.walking and not game.sea_swim and game.near_jetty_board(),"jump back to pier")
+	game.boat.position = game.Map.spot("cave_pool")
+	game.frame = game.boat.position
+	game.set_walking(false,game.walker.position)
+	await key(KEY_E)
+	await key(KEY_SPACE)
+	await wait(1.)
+	check(game.sea_swim and game.camera.position.y<6,"swim inside cave")
+	await key(KEY_E)
+	await wait(1.)
+	check(game.on_deck,"return from cave swim")
+	game.set_walking(false,game.walker.position)
+	game.boat.position = Vector3(8,0,74)
+	game.boat.rotation.y = .8
+	await key(KEY_E)
+	await key(KEY_SPACE)
+	await wait(1.)
+	check(game.sea_swim and game.close_to_hull(),"rotated boat leaves swimmer in boarding range")
+	await key(KEY_M)
+	await shot("jump_map")
+	await key(KEY_M)
+	await key(KEY_E)
+	await wait(1.)
+	check(game.on_deck,"board rotated boat")

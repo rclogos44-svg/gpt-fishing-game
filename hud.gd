@@ -267,7 +267,7 @@ func draw_hotbar() -> void:
 				var full: bool = load >= game.cooler_capacity()
 				draw_string(sans, r.position + Vector2(0, r.size.y - 5), "%d/%d" % [load, game.cooler_capacity()], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, GOLD if full else PAPER)
 	# What the rod has on it, just above the hotbar.
-	if active_slot == 1 and game.depth < .55 and panel == "" and card.is_empty() and not reel.active:
+	if active_slot == 1 and game.transfer == game.Transfer.NONE and game.depth < .55 and panel == "" and card.is_empty() and not reel.active:
 		var label := "%s  ·  %s" % [Catalog.LURES[game.lure], Catalog.COLOURS[game.colour]]
 		if not touch_mode: label = "B  " + label
 		var w := sans.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 22
@@ -275,6 +275,8 @@ func draw_hotbar() -> void:
 		box(Rect2(tip, Vector2(w, 22)), NAVY, 6)
 		draw_string(sans, tip + Vector2(0, 16), label, HORIZONTAL_ALIGNMENT_CENTER, w, 13, PAPER)
 	if e_label != "" and not touch_mode:
+		if e_label == "Steer":
+			ink("Space  Jump off",Vector2(slot_rect(0).position.x-135,slot_rect(0).get_center().y+6),16,PAPER)
 		if e_label == "Dock":
 			var first := slot_rect(0)
 			keycap(Vector2(first.position.x-111,first.get_center().y),"R")
@@ -443,6 +445,11 @@ func draw_map() -> void:
 	draw_rect(Rect2(light-Vector2(6,13),Vector2(12,4)),INK)
 	draw_circle(light-Vector2(0,16),3,GOLD)
 	ink("Lantern Isle",light-Vector2(91,2),13,PAPER)
+	if game.walking:
+		var boat_at := map_point(Vector2(game.boat.position.x,game.boat.position.z),rect)
+		draw_circle(boat_at,10,INK)
+		draw_colored_polygon(PackedVector2Array([boat_at+Vector2(-7,0),boat_at+Vector2(7,0),boat_at+Vector2(4,5),boat_at+Vector2(-4,5)]),GOLD)
+		draw_rect(Rect2(boat_at-Vector2(3,4),Vector2(6,4)),PAPER)
 	var me := map_point(player_pos, rect)
 	var ahead := Vector2(sin(player_heading), cos(player_heading))
 	draw_colored_polygon(PackedVector2Array([me + ahead * 10, me + ahead.rotated(2.4) * 7, me + ahead.rotated(-2.4) * 7]), Color("#ad5439"))
